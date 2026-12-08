@@ -1,0 +1,74 @@
+# ============================================================
+# Churn-Rescue MVP — .gitignore
+# ============================================================
+
+# --- Secrets & Environment Variables (CRITICAL) ---
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+
+# --- Python & uv ---
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+.Python
+build/
+develop-eggs/
+dist/
+downloads/
+eggs/
+.eggs/
+lib/
+lib64/
+parts/
+sdist/
+var/
+wheels/
+share/python-wheels/
+*.egg-info/
+.installed.cfg
+*.egg
+MANIFEST
+.venv/
+venv/
+env/
+.uv/
+# Note: pyproject.toml and uv.lock MUST be committed
+
+# --- Next.js / Node / TypeScript (Frontend) ---
+node_modules/
+.next/
+out/
+.pnpm-store/
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+pnpm-debug.log*
+*.tsbuildinfo
+next-env.d.ts
+frontend/public/churn-rescue.min.js
+
+# --- Testing & Linters ---
+.pytest_cache/
+.coverage
+htmlcov/
+coverage.xml
+*.cover
+.mypy_cache/
+.ruff_cache/
+
+# --- Alembic ---
+# Keep alembic.ini and alembic/versions/ committed
+alembic.ini.local
+
+# --- IDEs & OS ---
+.idea/
+.vscode/
+*.swp
+*.swo
+*~
+.DS_Store
+Thumbs.db
