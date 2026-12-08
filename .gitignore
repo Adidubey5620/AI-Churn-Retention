@@ -8,6 +8,9 @@
 !.env.example
 *.pem
 *.key
+stripe.exe
+.venv/
+__pycache__/
 
 # --- Python & uv ---
 __pycache__/
