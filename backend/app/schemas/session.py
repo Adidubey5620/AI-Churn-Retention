@@ -102,4 +102,4 @@ class ResolveResponse(BaseModel):
     stripe_action_taken: str
     stripe_subscription_id: str = Field(..., pattern=r"^sub_[a-zA-Z0-9]+$")
     confirmation_message: str
-    session_status: Literal["COMPLETED"]
+    session_status: Literal["COMPLETED", "STRIPE_ERROR"]

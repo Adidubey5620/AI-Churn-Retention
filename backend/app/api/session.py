@@ -20,6 +20,7 @@ from sqlalchemy.orm import selectinload
 from app.database import get_db
 from app.models.session import ChurnSession, SessionMessage
 from app.models.tenant import Tenant
+from app.schemas.intent import ChurnIntent
 from app.schemas.session import (
     MessageResponse,
     ResolveRequest,
@@ -29,6 +30,11 @@ from app.schemas.session import (
     UserMessageRequest,
 )
 from app.services.gemini import GeminiFallbackError, call_gemini
+from app.services.stripe_engine import (
+    NoActiveSubscriptionError,
+    StripeExecutionError,
+    resolve_stripe_action,
+)
 from app.services.telemetry import build_telemetry_context, calculate_days_inactive
 from app.utils.security import get_current_tenant
 
@@ -274,24 +280,125 @@ async def send_message(
     )
 
 
+def _extract_suggested_action_params(session: ChurnSession) -> tuple[int, int, int]:
+    """Extract (pause_duration_months, discount_percent, discount_duration_months) from messages."""
+    pause_months = 3
+    discount_percent = 20
+    discount_months = 3
+
+    for msg in sorted(session.messages, key=lambda m: m.created_at, reverse=True):
+        if msg.role == "assistant" and isinstance(msg.gemini_raw, dict):
+            classification = msg.gemini_raw.get("classification")
+            if isinstance(classification, dict):
+                action = classification.get("suggested_action")
+                if isinstance(action, dict):
+                    if action.get("pause_duration_months") is not None:
+                        pause_months = int(action["pause_duration_months"])
+                    if action.get("discount_percent") is not None:
+                        discount_percent = int(action["discount_percent"])
+                    if action.get("discount_duration_months") is not None:
+                        discount_months = int(action["discount_duration_months"])
+                    break
+
+    return pause_months, discount_percent, discount_months
+
+
 # ---------------------------------------------------------------------------
-# POST /api/session/{session_id}/resolve — Phase 2 stub
+# POST /api/session/{session_id}/resolve — Phase 2 Stripe Execution
 # ---------------------------------------------------------------------------
 @router.post("/{session_id}/resolve", response_model=ResolveResponse)
+@limiter.limit("10/minute")
 async def resolve_session(
+    request: Request,
     session_id: UUID,
     body: ResolveRequest,
     tenant: Tenant = Depends(get_current_tenant),
     db: AsyncSession = Depends(get_db),
 ) -> ResolveResponse:
-    """Resolve a session — accept or decline the offer. Stripe execution in Phase 2."""
-    logger.info(
-        "session_resolve_requested",
+    """Resolve a classified churn session by executing the Stripe billing action."""
+    log = logger.bind(
         session_id=str(session_id),
         tenant_id=str(tenant.id),
         decision=body.user_decision,
     )
-    raise HTTPException(
-        status_code=status.HTTP_501_NOT_IMPLEMENTED,
-        detail="Stripe execution will be implemented in Phase 2",
+    log.info("session_resolve_requested")
+
+    session = await _get_active_session(session_id, tenant, db)
+
+    if not session.intent:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Session has not been classified yet.",
+        )
+
+    try:
+        intent = ChurnIntent(session.intent)
+    except ValueError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=f"Invalid classified intent on session: {session.intent}",
+        ) from exc
+
+    pause_months, discount_percent, discount_months = _extract_suggested_action_params(
+        session
+    )
+
+    try:
+        result = await resolve_stripe_action(
+            session_id=str(session.id),
+            stripe_customer_id=session.stripe_customer_id,
+            existing_subscription_id=session.stripe_subscription_id,
+            intent=intent,
+            user_decision=body.user_decision,
+            pause_duration_months=pause_months,
+            discount_percent=discount_percent,
+            discount_duration_months=discount_months,
+        )
+    except NoActiveSubscriptionError as exc:
+        log.warning(
+            "no_active_stripe_subscription",
+            stripe_customer_id=session.stripe_customer_id,
+        )
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="No active Stripe subscription found for this customer.",
+        ) from exc
+    except StripeExecutionError as exc:
+        session.user_decision = body.user_decision
+        session.outcome = "STRIPE_ERROR"
+        session.status = "STRIPE_ERROR"
+        session.stripe_error_log = exc.error_log
+        await db.commit()
+        log.error("session_resolve_stripe_failed", error_log=exc.error_log)
+        raise HTTPException(
+            status_code=status.HTTP_502_BAD_GATEWAY,
+            detail=(
+                "We hit a snag processing your billing request. "
+                "Our team has been notified and will follow up within 24 hours."
+            ),
+        ) from exc
+
+    session.stripe_subscription_id = result.stripe_subscription_id
+    session.user_decision = body.user_decision
+    session.outcome = result.db_outcome
+    session.stripe_action_taken = result.stripe_action_taken
+    session.stripe_error_log = result.stripe_error_log
+    session.status = result.session_status
+    await db.commit()
+
+    log.info(
+        "session_resolved",
+        outcome=result.outcome,
+        stripe_action_taken=result.stripe_action_taken,
+        stripe_subscription_id=result.stripe_subscription_id,
+        session_status=result.session_status,
+    )
+
+    return ResolveResponse(
+        session_id=session.id,
+        outcome=result.outcome,
+        stripe_action_taken=result.stripe_action_taken,
+        stripe_subscription_id=result.stripe_subscription_id,
+        confirmation_message=result.confirmation_message,
+        session_status=result.session_status,
     )
