@@ -26,7 +26,12 @@ from app.utils.security import hash_api_key
 
 TEST_API_KEY = "churn-rescue-dev-key-12345"
 TEST_COMPANY = "Acme Corp (Dev)"
-TEST_ORIGINS = ["http://localhost:3000", "http://localhost:5173"]
+TEST_ORIGINS = [
+    "http://localhost:3000",
+    "http://127.0.0.1:3000",
+    "http://localhost:5500",
+    "http://127.0.0.1:5500",
+]
 
 
 async def seed() -> None:
@@ -40,7 +45,10 @@ async def seed() -> None:
         existing = result.scalar_one_or_none()
 
         if existing:
+            existing.allowed_origins = TEST_ORIGINS
+            await db.commit()
             print(f"[seed] Test tenant already exists: {existing.id}")
+            print(f"[seed] Updated allowed_origins: {TEST_ORIGINS}")
             print(f"[seed] API key (plaintext): {TEST_API_KEY}")
         else:
             tenant = Tenant(

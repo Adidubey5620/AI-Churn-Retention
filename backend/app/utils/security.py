@@ -22,16 +22,34 @@ def verify_api_key(api_key: str, hashed: str) -> bool:
     return bcrypt.checkpw(api_key.encode("utf-8"), hashed.encode("utf-8"))
 
 
+def _is_origin_allowed(origin: str, allowed_origins: list[str]) -> bool:
+    """Return True if the request Origin is permitted by the tenant's allowlist."""
+    normalized_origin = origin.strip().rstrip("/")
+    normalized_allowed = {item.strip().rstrip("/") for item in allowed_origins if item}
+    return "*" in normalized_allowed or normalized_origin in normalized_allowed
+
+
 async def get_current_tenant(
     x_api_key: str = Header(..., alias="X-Api-Key"),
+    origin: str | None = Header(default=None, alias="Origin"),
     db: AsyncSession = Depends(get_db),
 ) -> Tenant:
-    """FastAPI dependency: extract X-Api-Key header, look up tenant, return or 401."""
+    """FastAPI dependency: authenticate X-Api-Key and enforce tenant allowed_origins."""
     result = await db.execute(select(Tenant))
     tenants = result.scalars().all()
 
     for tenant in tenants:
         if verify_api_key(x_api_key, tenant.api_key_hash):
+            if origin is not None and not _is_origin_allowed(origin, tenant.allowed_origins or []):
+                logger.warning(
+                    "tenant_origin_forbidden",
+                    tenant_id=str(tenant.id),
+                    origin=origin,
+                )
+                raise HTTPException(
+                    status_code=status.HTTP_403_FORBIDDEN,
+                    detail=f"Origin '{origin}' is not allowed for this API key",
+                )
             logger.info("tenant_authenticated", tenant_id=str(tenant.id))
             return tenant
 

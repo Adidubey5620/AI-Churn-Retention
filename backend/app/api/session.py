@@ -22,6 +22,7 @@ from app.models.session import ChurnSession, SessionMessage
 from app.models.tenant import Tenant
 from app.schemas.intent import ChurnIntent
 from app.schemas.session import (
+    ExpireResponse,
     MessageResponse,
     ResolveRequest,
     ResolveResponse,
@@ -401,4 +402,47 @@ async def resolve_session(
         stripe_subscription_id=result.stripe_subscription_id,
         confirmation_message=result.confirmation_message,
         session_status=result.session_status,
+    )
+
+
+# ---------------------------------------------------------------------------
+# POST /api/session/{session_id}/expire — Phase 3 Modal Dismissal Cleanup
+# ---------------------------------------------------------------------------
+@router.post("/{session_id}/expire", response_model=ExpireResponse)
+@limiter.limit("10/minute")
+async def expire_session(
+    request: Request,
+    session_id: UUID,
+    tenant: Tenant = Depends(get_current_tenant),
+    db: AsyncSession = Depends(get_db),
+) -> ExpireResponse:
+    """Mark an active or pending session as EXPIRED when dismissed by the user."""
+    result = await db.execute(
+        select(ChurnSession).where(
+            ChurnSession.id == session_id,
+            ChurnSession.tenant_id == tenant.id,
+        )
+    )
+    session = result.scalar_one_or_none()
+
+    if not session:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Session not found",
+        )
+
+    if session.status in ("ACTIVE", "PENDING_USER_DECISION", "EXPIRED"):
+        if session.status != "EXPIRED":
+            session.status = "EXPIRED"
+            await db.commit()
+            logger.info(
+                "session_expired_by_client",
+                session_id=str(session.id),
+                tenant_id=str(tenant.id),
+            )
+        return ExpireResponse(session_id=session.id, session_status="EXPIRED")
+
+    return ExpireResponse(
+        session_id=session.id,
+        session_status=session.status,  # type: ignore[arg-type]
     )

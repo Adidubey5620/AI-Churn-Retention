@@ -103,3 +103,12 @@ class ResolveResponse(BaseModel):
     stripe_subscription_id: str = Field(..., pattern=r"^sub_[a-zA-Z0-9]+$")
     confirmation_message: str
     session_status: Literal["COMPLETED", "STRIPE_ERROR"]
+
+
+class ExpireResponse(BaseModel):
+    """Response after marking an active session as expired."""
+
+    model_config = ConfigDict(strict=True, frozen=True)
+
+    session_id: UUID
+    session_status: Literal["EXPIRED", "COMPLETED", "STRIPE_ERROR"]
