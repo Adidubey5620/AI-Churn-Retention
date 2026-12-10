@@ -77,6 +77,7 @@ def _make_session_obj(
     tenant_id: uuid.UUID,
     intent: str | None = "OFFER_DOWNSELL",
     suggested_action: dict[str, object] | None = None,
+    alternative_offer: dict[str, object] | None = None,
     status: str = "PENDING_USER_DECISION",
     subscription_status: str | None = "active",
     days_inactive: int = 3,
@@ -84,15 +85,18 @@ def _make_session_obj(
     now = datetime.now(tz=timezone.utc)
     messages: list[SimpleNamespace] = []
     if suggested_action is not None:
+        classification_payload: dict[str, object] = {
+            "intent": intent,
+            "suggested_action": suggested_action,
+        }
+        if alternative_offer is not None:
+            classification_payload["alternative_offer"] = alternative_offer
         messages.append(
             SimpleNamespace(
                 role="assistant",
                 content="Let's find a better fit for your team.",
                 gemini_raw={
-                    "classification": {
-                        "intent": intent,
-                        "suggested_action": suggested_action,
-                    }
+                    "classification": classification_payload,
                 },
                 created_at=now,
             )
@@ -777,3 +781,321 @@ async def test_trial_extension_5xx_retries_once_then_mandatory_fallback_cancel()
     mock_sleep.assert_awaited_once_with(2)
     assert mock_modify.await_count == 3
     assert mock_modify.await_args_list[-1].kwargs["cancel_at_period_end"] is True
+
+
+# ---------------------------------------------------------------------------
+# Phase 4A.1 Bounded Multi-Offer Engine Tests
+# ---------------------------------------------------------------------------
+@pytest.mark.asyncio
+async def test_resolve_selected_intent_accepts_alternative_offer_and_updates_session_intent():
+    tenant = _make_tenant()
+    session = _make_session_obj(
+        tenant_id=tenant.id,
+        intent="OFFER_PAUSE",
+        suggested_action={"type": "pause", "pause_duration_months": 3},
+        alternative_offer={
+            "intent": "OFFER_DOWNSELL",
+            "suggested_action": {
+                "type": "downsell",
+                "target_plan_name": "Lite Plan",
+                "target_plan_price_usd": 29.0,
+            },
+        },
+        days_inactive=20,
+    )
+    app.dependency_overrides[get_db] = lambda: _FakeDb([tenant], session)
+
+    active_sub = _make_subscription(
+        sub_id="sub_altDownsell1",
+        status="active",
+        price_id="price_pro_149",
+        item_id="si_alt_1",
+    )
+
+    with (
+        patch(
+            "app.services.stripe_engine.stripe.Subscription.list_async",
+            AsyncMock(return_value=SimpleNamespace(data=[active_sub])),
+        ),
+        patch(
+            "app.services.stripe_engine.stripe.Subscription.retrieve_async",
+            AsyncMock(return_value=active_sub),
+        ),
+        patch(
+            "app.services.stripe_engine.stripe.Subscription.modify_async",
+            AsyncMock(return_value={"id": "sub_altDownsell1"}),
+        ) as mock_modify,
+    ):
+        async with httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=app), base_url="http://test"
+        ) as client:
+            resp = await client.post(
+                f"/api/session/{session.id}/resolve",
+                headers={"X-Api-Key": TEST_RAW_KEY},
+                json={
+                    "user_decision": "ACCEPT",
+                    "selected_intent": "OFFER_DOWNSELL",
+                },
+            )
+
+    assert resp.status_code == 200
+    body = resp.json()
+    assert body["outcome"] == "DOWNGRADED"
+    assert body["stripe_action_taken"] == "switch_price"
+    assert body["stripe_subscription_id"] == "sub_altDownsell1"
+    assert body["session_status"] == "COMPLETED"
+    assert session.intent == "OFFER_DOWNSELL"
+    assert session.outcome == "DOWNGRADED"
+    mock_modify.assert_awaited_once_with(
+        "sub_altDownsell1",
+        items=[{"id": "si_alt_1", "price": "price_1LiteABC"}],
+        proration_behavior="none",
+        idempotency_key=f"{session.id}:downsell",
+    )
+
+
+@pytest.mark.asyncio
+async def test_resolve_tampered_selected_intent_returns_400_without_stripe_call():
+    tenant = _make_tenant()
+    session = _make_session_obj(
+        tenant_id=tenant.id,
+        intent="OFFER_PAUSE",
+        suggested_action={"type": "pause", "pause_duration_months": 3},
+        alternative_offer={
+            "intent": "OFFER_DOWNSELL",
+            "suggested_action": {
+                "type": "downsell",
+                "target_plan_name": "Lite Plan",
+                "target_plan_price_usd": 29.0,
+            },
+        },
+    )
+    app.dependency_overrides[get_db] = lambda: _FakeDb([tenant], session)
+
+    with (
+        patch(
+            "app.services.stripe_engine.stripe.Subscription.list_async",
+            AsyncMock(),
+        ) as mock_list,
+        patch(
+            "app.services.stripe_engine.stripe.Subscription.modify_async",
+            AsyncMock(),
+        ) as mock_modify,
+    ):
+        async with httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=app), base_url="http://test"
+        ) as client:
+            resp = await client.post(
+                f"/api/session/{session.id}/resolve",
+                headers={"X-Api-Key": TEST_RAW_KEY},
+                json={
+                    "user_decision": "ACCEPT",
+                    "selected_intent": "OFFER_DISCOUNT",
+                },
+            )
+
+    assert resp.status_code == 400
+    assert resp.json()["detail"] == "Selected offer was not offered in this session."
+    mock_list.assert_not_awaited()
+    mock_modify.assert_not_awaited()
+    assert session.status == "PENDING_USER_DECISION"
+
+
+def test_dual_slot_server_overrides_and_drop_rules():
+    tenant = _make_tenant(
+        lite_price_id="price_1RealLite",
+        lite_plan_name="Acme Lite",
+        lite_plan_price_usd=Decimal("29.00"),
+        onboarding_url="https://cal.com/acme/setup",
+        max_trial_extension_days=21,
+    )
+
+    # 1. Overwrites alternative_offer price/name from Tenant (Decimal -> float)
+    raw_with_alt_downsell = {
+        "ai_message": "You can pause for 3 months or switch to Lite.",
+        "ready_to_classify": True,
+        "classification": {
+            "intent": "OFFER_PAUSE",
+            "confidence": 0.92,
+            "churn_reason_summary": "Finished current project",
+            "suggested_action": {
+                "type": "pause",
+                "pause_duration_months": 3,
+            },
+            "alternative_offer": {
+                "intent": "OFFER_DOWNSELL",
+                "suggested_action": {
+                    "type": "downsell",
+                    "target_plan_name": "Hallucinated Tier",
+                    "target_plan_price_usd": 0.99,
+                },
+            },
+        },
+    }
+    res_alt = gemini._apply_server_side_overrides(
+        raw_with_alt_downsell, days_inactive=10, tenant=tenant
+    )
+    parsed_alt = gemini._parse_classification(res_alt["classification"])
+    assert parsed_alt.alternative_offer is not None
+    assert parsed_alt.alternative_offer.intent == "OFFER_DOWNSELL"
+    assert parsed_alt.alternative_offer.suggested_action.target_plan_name == "Acme Lite"
+    assert parsed_alt.alternative_offer.suggested_action.target_plan_price_usd == 29.0
+    assert isinstance(
+        parsed_alt.alternative_offer.suggested_action.target_plan_price_usd, float
+    )
+
+    # 2. Deduplication after fallback: lite_price_id is None + >14d inactive ->
+    #    alt OFFER_DOWNSELL falls back to OFFER_PAUSE -> matches primary OFFER_PAUSE -> dropped
+    tenant_no_lite = _make_tenant(lite_price_id=None, lite_plan_name=None, lite_plan_price_usd=None)
+    res_dedup = gemini._apply_server_side_overrides(
+        {
+            "ai_message": "Pause for 3 months.",
+            "ready_to_classify": True,
+            "classification": {
+                "intent": "OFFER_PAUSE",
+                "confidence": 0.9,
+                "churn_reason_summary": "Done with project",
+                "suggested_action": {"type": "pause", "pause_duration_months": 3},
+                "alternative_offer": {
+                    "intent": "OFFER_DOWNSELL",
+                    "suggested_action": {"type": "downsell", "target_plan_price_usd": 15.0},
+                },
+            },
+        },
+        days_inactive=20,
+        tenant=tenant_no_lite,
+    )
+    parsed_dedup = gemini._parse_classification(res_dedup["classification"])
+    assert parsed_dedup.intent == "OFFER_PAUSE"
+    assert parsed_dedup.alternative_offer is None
+
+    # 3. Strips OFFER_DISCOUNT from alternative_offer when days_inactive > 14
+    res_strip_discount = gemini._apply_server_side_overrides(
+        {
+            "ai_message": "Switch to Lite.",
+            "ready_to_classify": True,
+            "classification": {
+                "intent": "OFFER_DOWNSELL",
+                "confidence": 0.9,
+                "churn_reason_summary": "Wasted tokens",
+                "suggested_action": {"type": "downsell"},
+                "alternative_offer": {
+                    "intent": "OFFER_DISCOUNT",
+                    "suggested_action": {
+                        "type": "discount",
+                        "discount_percent": 20,
+                        "discount_duration_months": 2,
+                    },
+                },
+            },
+        },
+        days_inactive=20,
+        tenant=tenant,
+    )
+    parsed_strip = gemini._parse_classification(res_strip_discount["classification"])
+    assert parsed_strip.intent == "OFFER_DOWNSELL"
+    assert parsed_strip.alternative_offer is None
+
+    # 4. Drops alternative_offer when primary is PROCESS_CANCEL
+    res_cancel_primary = gemini._apply_server_side_overrides(
+        {
+            "ai_message": "Sorry to see you go.",
+            "ready_to_classify": True,
+            "classification": {
+                "intent": "PROCESS_CANCEL",
+                "confidence": 0.98,
+                "churn_reason_summary": "Company shut down",
+                "suggested_action": {"type": "cancel"},
+                "alternative_offer": {
+                    "intent": "OFFER_PAUSE",
+                    "suggested_action": {"type": "pause", "pause_duration_months": 2},
+                },
+            },
+        },
+        days_inactive=2,
+        tenant=tenant,
+    )
+    parsed_cancel = gemini._parse_classification(res_cancel_primary["classification"])
+    assert parsed_cancel.intent == "PROCESS_CANCEL"
+    assert parsed_cancel.alternative_offer is None
+
+
+def test_build_system_prompt_contains_pause_first_and_banned_jargon_rules():
+    tenant = _make_tenant()
+    telemetry = {
+        "stripe_customer_id": "cus_promptTest1",
+        "subscription_tier": "team",
+        "subscription_status": "active",
+        "monthly_spend_usd": 149.0,
+        "last_active_date": "2026-12-01",
+        "days_inactive": 9,
+        "custom_context": None,
+    }
+    prompt = gemini._build_system_prompt(telemetry, tenant=tenant)
+    assert "Zero current need (finished project" in prompt
+    assert "Primary OFFER_PAUSE" in prompt
+    assert 'NEVER say "downsell", "churn"' in prompt
+    assert '"retention offer"' in prompt
+    assert '"telemetry"' in prompt
+
+
+@pytest.mark.asyncio
+async def test_message_persists_sanitized_alternative_offer_into_gemini_raw(monkeypatch):
+    tenant = _make_tenant(
+        lite_price_id="price_1RealLite",
+        lite_plan_name="Lite Plan",
+        lite_plan_price_usd=Decimal("29.00"),
+    )
+    session = _make_session_obj(
+        tenant_id=tenant.id,
+        intent=None,
+        status="ACTIVE",
+        days_inactive=5,
+    )
+    fake_db = _FakeDb([tenant], session)
+    app.dependency_overrides[get_db] = lambda: fake_db
+
+    llm_payload = {
+        "ai_message": "You can pause your plan or switch to Lite.",
+        "ready_to_classify": True,
+        "classification": {
+            "intent": "OFFER_PAUSE",
+            "confidence": 0.93,
+            "churn_reason_summary": "Finished current project",
+            "suggested_action": {"type": "pause", "pause_duration_months": 3},
+            "alternative_offer": {
+                "intent": "OFFER_DOWNSELL",
+                "suggested_action": {
+                    "type": "downsell",
+                    "target_plan_name": "Wrong LLM Name",
+                    "target_plan_price_usd": 1.0,
+                },
+            },
+        },
+    }
+    monkeypatch.setattr(
+        gemini._client.models,
+        "generate_content",
+        lambda **_kw: SimpleNamespace(text=json.dumps(llm_payload)),
+    )
+
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=app), base_url="http://test"
+    ) as client:
+        resp = await client.post(
+            f"/api/session/{session.id}/message",
+            headers={"X-Api-Key": TEST_RAW_KEY},
+            json={"user_message": "Our project wrapped up for the quarter."},
+        )
+
+    assert resp.status_code == 200
+    body = resp.json()
+    alt = body["classification"]["alternative_offer"]
+    assert alt["intent"] == "OFFER_DOWNSELL"
+    assert alt["suggested_action"]["target_plan_name"] == "Lite Plan"
+    assert alt["suggested_action"]["target_plan_price_usd"] == 29.0
+
+    assistant_msg = fake_db.added[-1]
+    stored_alt = assistant_msg.gemini_raw["classification"]["alternative_offer"]
+    assert stored_alt["suggested_action"]["target_plan_name"] == "Lite Plan"
+    assert stored_alt["suggested_action"]["target_plan_price_usd"] == 29.0

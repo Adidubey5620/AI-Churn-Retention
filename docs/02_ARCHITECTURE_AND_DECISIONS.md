@@ -1,7 +1,7 @@
 # 02 — Architecture & Technical Decisions
 
 > **Product:** Churn-Rescue MVP
-> **Version:** 1.2 (Phase 4A Contracts & Stripe v17 Mutations)
+> **Version:** 1.3 (Phase 4A.1 — Bounded Multi-Offer Contracts)
 > **Last Updated:** 2026-12-10
 
 ---
@@ -202,6 +202,12 @@ class SuggestedAction(BaseModel):
     trial_extension_days: int | None = Field(default=None, ge=7, le=30)   # V1 default tenant clamp: 21
     onboarding_url: str | None = Field(default=None, max_length=500)
 
+class AlternativeOffer(BaseModel):
+    model_config = ConfigDict(strict=True, frozen=True)
+
+    intent: ChurnIntent
+    suggested_action: SuggestedAction
+
 class IntentClassification(BaseModel):
     model_config = ConfigDict(strict=True, frozen=True)
 
@@ -209,6 +215,7 @@ class IntentClassification(BaseModel):
     confidence: float = Field(..., ge=0.0, le=1.0)
     churn_reason_summary: str = Field(..., max_length=500)
     suggested_action: SuggestedAction
+    alternative_offer: AlternativeOffer | None = None
 
 class MessageResponse(BaseModel):
     model_config = ConfigDict(strict=True, frozen=True)
@@ -221,6 +228,23 @@ class MessageResponse(BaseModel):
     exchange_count: int
 ```
 
+**TypeScript Schema (Frontend — `src/types/api.ts`):**
+
+```typescript
+interface AlternativeOffer {
+  intent: ChurnIntent;
+  suggested_action: SuggestedAction;
+}
+
+interface IntentClassification {
+  intent: ChurnIntent;
+  confidence: number;
+  churn_reason_summary: string;
+  suggested_action: SuggestedAction;
+  alternative_offer?: AlternativeOffer | null | undefined;
+}
+```
+
 ---
 
 ### 2.3 `POST /api/session/{session_id}/resolve` — Accept or Decline Offer
@@ -229,7 +253,8 @@ class MessageResponse(BaseModel):
 
 ```json
 {
-  "user_decision": "ACCEPT"
+  "user_decision": "ACCEPT",
+  "selected_intent": "OFFER_DOWNSELL"
 }
 ```
 
@@ -240,7 +265,24 @@ class ResolveRequest(BaseModel):
     model_config = ConfigDict(strict=True, frozen=True)
 
     user_decision: Literal["ACCEPT", "DECLINE"]
+    selected_intent: ChurnIntent | None = None  # Defaults to primary session.intent when omitted
 ```
+
+**TypeScript Schema (Frontend):**
+
+```typescript
+interface ResolveRequest {
+  user_decision: "ACCEPT" | "DECLINE";
+  selected_intent?: ChurnIntent | null | undefined;
+}
+```
+
+> [!IMPORTANT]
+> **Anti-Tampering & Multi-Offer Resolution Rules (Phase 4A.1):**
+> - **Backward-compatible default:** If `selected_intent` is omitted (`None`), `/resolve` resolves the primary `session.intent`.
+> - **Strict offer validation:** On `ACCEPT`, `chosen_intent = body.selected_intent or session.intent` MUST match either the stored server-sanitized primary offer or `alternative_offer` persisted in `session_messages.gemini_raw` for that session. Any tampered/unoffered `selected_intent` MUST be rejected immediately with **HTTP `400 Bad Request`** without calling Stripe.
+> - **Session intent tracking:** When `ACCEPT` succeeds for an `alternative_offer`, persist `session.intent = chosen_intent` alongside `outcome`, `stripe_action_taken`, and `stripe_subscription_id`.
+> - **`409 Conflict` preservation:** `AlreadyOnLitePlanError` continues to return **HTTP `409 Conflict`** **without** triggering fallback `cancel_at_period_end=True`, allowing the subscriber to return to the offer stack in the modal and accept the remaining offer (e.g. `OFFER_PAUSE`).
 
 **Response (200 OK):**
 
@@ -303,37 +345,48 @@ of five categories so the system can take the appropriate billing action.
 - Onboarding URL: {onboarding_url}
 - Custom Context: {custom_context}
 
-## Offer-Routing Priority Hierarchy
-1. Explicit underutilization (wasted tokens, unused seats, unused Pro tier) -> OFFER_DOWNSELL
-   (overrides passive inactivity telemetry when lite_price_id is configured).
-2. Trialing status or setup/onboarding friction -> OFFER_TRIAL_EXTENSION (7–21 days + onboarding_url).
-3. Temporary break / off-season / 21+ days inactive without quota or onboarding complaint -> OFFER_PAUSE.
-4. Pure price objection (active user) -> OFFER_DISCOUNT.
-5. Explicit refusal / shutdown -> PROCESS_CANCEL.
+## Offer-Routing Priority Hierarchy & Bounded Choice
+Return 1 Primary Offer and at most 1 optional `alternative_offer` (never 3+ offers):
+1. Zero current need (project finished, no need right now, temporary break, off-season)
+   -> Primary `OFFER_PAUSE` ($0/mo), optional Alternative `OFFER_DOWNSELL` (if Lite configured)
+   for subscribers who still want occasional low-volume access.
+2. Ongoing low-volume need (wasted tokens, unused seats, unused Pro tier)
+   -> Primary `OFFER_DOWNSELL` (overrides passive inactivity telemetry when lite_price_id is configured),
+   optional Alternative `OFFER_PAUSE` if also inactive >14d or stepping away temporarily.
+3. Trialing status or setup/onboarding friction -> Primary `OFFER_TRIAL_EXTENSION` only (alternative_offer = null).
+4. Pure price objection (active user) -> Primary `OFFER_DISCOUNT`, optional Alternative `OFFER_DOWNSELL` (if Lite configured).
+5. Explicit refusal / shutdown -> `PROCESS_CANCEL` only (alternative_offer = null).
 
 ## Rules
-1. Be empathetic, concise, and human. No corporate jargon.
-2. Ask a maximum of 2 follow-up questions before classifying.
-3. Your opening question MUST be contextual:
+1. Be empathetic, concise, and human. Banned jargon: NEVER say "downsell", "churn",
+   "retention offer", or "telemetry" to the subscriber.
+2. Copy alignment: `ai_message` MUST only mention offers that actually exist in
+   `classification` (do not promise a discount, pause, or Lite tier you did not return).
+3. Ask a maximum of 2 follow-up questions before classifying.
+4. Your opening question MUST be contextual:
    - If days_inactive > 14: Ask about onboarding difficulty or whether they
      found time to set things up. (14 days of zero logins is the B2B ghosting signal.)
    - If days_inactive <= 7: Ask what competitor or alternative they are
      considering, or what feature is missing.
    - If 7 < days_inactive <= 14: Ask generally what changed or what got in the way.
-4. HARD RULE: If days_inactive > 14, you MUST NOT classify as OFFER_DISCOUNT.
-5. OFFER_DISCOUNT is only for active users who cite price as the primary reason.
-6. When you have enough information to classify, respond with a natural-language
-   offer AND the structured classification JSON.
-7. Discount caps: max 30% off, max 3 months duration.
-8. Pause caps: max 3 months.
-9. Trial extension bounds: 7 to max_trial_extension_days (default 21).
+5. HARD RULE: If days_inactive > 14, you MUST NOT classify as OFFER_DISCOUNT
+   (in either primary or alternative_offer).
+6. OFFER_DISCOUNT is only for active users who cite price as the primary reason.
+7. When you have enough information to classify, respond with a natural-language
+   message presenting the offer(s) AND the structured classification JSON.
+8. Discount caps: max 30% off, max 3 months duration.
+9. Pause caps: max 3 months.
+10. Trial extension bounds: 7 to max_trial_extension_days (default 21).
 ```
 
 > [!IMPORTANT]
-> **Server-Side Truth Override:**
-> - `target_plan_name`, `target_plan_price_usd`, and `onboarding_url` returned in `IntentClassification` MUST always be sourced/overridden from the PostgreSQL `Tenant` record (never trusted from Gemini output), and `trial_extension_days` MUST be clamped server-side between `7` and `tenant.max_trial_extension_days` (default `21`).
-> - Cast `float(tenant.lite_plan_price_usd)` when populating `SuggestedAction.target_plan_price_usd` to avoid `Decimal` vs `float` validation errors under Pydantic `ConfigDict(strict=True)`.
-> - If Gemini returns `OFFER_DOWNSELL` when `tenant.lite_price_id is None`, deterministically fall back to `OFFER_PAUSE` (when `days_inactive > 14`) or `OFFER_DISCOUNT` (otherwise).
+> **Server-Side Truth Override & Dual-Slot Sanitization (Phase 4A.1):**
+> - Run all deterministic overrides (`target_plan_name`, `float(tenant.lite_plan_price_usd)` cast for `ConfigDict(strict=True)`, `onboarding_url`, clamping `trial_extension_days` to `7..tenant.max_trial_extension_days`, `lite_price_id is None` fallback to `OFFER_PAUSE`/`OFFER_DISCOUNT`, and `days_inactive > 14` discount prohibition) on **BOTH** the primary classification slot and `alternative_offer` (`_sanitize_offer_slot(...)`).
+> - Deterministically drop `alternative_offer = None` if ANY of these 4 conditions hold after sanitization:
+>   1. Primary `intent == "PROCESS_CANCEL"`,
+>   2. `alternative_offer.intent == "PROCESS_CANCEL"`,
+>   3. `days_inactive > 14` and `alternative_offer.intent == "OFFER_DISCOUNT"`, or
+>   4. Primary `intent` and `alternative_offer.intent` match after server-side fallbacks/overrides.
 
 ### 3.2 Gemini Response Schema (for `response_schema` parameter)
 
@@ -418,6 +471,40 @@ of five categories so the system can take the appropriate billing action.
             }
           },
           "required": ["type"]
+        },
+        "alternative_offer": {
+          "type": "object",
+          "nullable": true,
+          "description": "At most 1 optional secondary retention offer; must be null for PROCESS_CANCEL or TRIAL_EXTENSION.",
+          "properties": {
+            "intent": {
+              "type": "string",
+              "enum": [
+                "OFFER_PAUSE",
+                "OFFER_DISCOUNT",
+                "OFFER_DOWNSELL",
+                "OFFER_TRIAL_EXTENSION"
+              ]
+            },
+            "suggested_action": {
+              "type": "object",
+              "properties": {
+                "type": {
+                  "type": "string",
+                  "enum": ["pause", "discount", "downsell", "trial_extension"]
+                },
+                "pause_duration_months": { "type": "integer", "nullable": true, "minimum": 1, "maximum": 3 },
+                "discount_percent": { "type": "integer", "nullable": true, "minimum": 5, "maximum": 30 },
+                "discount_duration_months": { "type": "integer", "nullable": true, "minimum": 1, "maximum": 3 },
+                "target_plan_name": { "type": "string", "nullable": true },
+                "target_plan_price_usd": { "type": "number", "nullable": true },
+                "trial_extension_days": { "type": "integer", "nullable": true, "minimum": 7, "maximum": 30 },
+                "onboarding_url": { "type": "string", "nullable": true }
+              },
+              "required": ["type"]
+            }
+          },
+          "required": ["intent", "suggested_action"]
         }
       },
       "required": ["intent", "confidence", "churn_reason_summary", "suggested_action"]
@@ -729,12 +816,15 @@ CREATE TABLE session_messages (
     session_id      UUID NOT NULL REFERENCES churn_sessions(id) ON DELETE CASCADE,
     role            VARCHAR(10) NOT NULL,         -- 'user' | 'assistant'
     content         TEXT NOT NULL,
-    gemini_raw      JSONB,                        -- raw Gemini response (for debugging)
+    gemini_raw      JSONB,                        -- post-override sanitized classification (incl. alternative_offer)
     created_at      TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 
 CREATE INDEX idx_messages_session ON session_messages(session_id);
 ```
+
+> [!NOTE]
+> **Phase 4A.1 Schema Note:** No Neon Alembic migration is required for Phase 4A.1. The post-override sanitized `classification` (including optional `alternative_offer` and its `suggested_action`) is persisted directly inside `session_messages.gemini_raw` (`JSONB`), and `churn_sessions.intent` (`VARCHAR(30)`) updates to the accepted `selected_intent` upon resolution.
 
 ---
 

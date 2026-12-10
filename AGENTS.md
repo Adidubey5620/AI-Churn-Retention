@@ -2,9 +2,9 @@
 
 > **Project:** Churn-Rescue MVP (B2B SaaS)
 > **Last Updated:** 2026-12-10
-> **Status:** Phase 1–3 Complete (incl. Option C UI Refinement) — Ready for Phase 4A
+> **Status:** Phase 4A Complete — Ready for Phase 4A.1 (Bounded Multi-Offer Engine)
 >
-> **Verified Phase 3 Baseline:** 17 passing backend `pytest` tests, `churn-rescue.min.js` at ~1.43 KB gzipped (`1,447` bytes), `pnpm build` chaining `build:embed`, and Next.js `Inter` font + `520px × 720px` modal layout verified.
+> **Verified Phase 4A Baseline:** 27 passing backend `pytest` tests, `churn-rescue.min.js` at `1,463` bytes gzipped (`3,144` bytes raw), `pnpm lint` & `pnpm build` clean, and 5-intent Stripe v17 async + Next.js `Inter` (`520px × 720px`) modal verified.
 
 ---
 
@@ -131,6 +131,13 @@ class SessionStartRequest(BaseModel):
 1. **Backend-first contract lock:** Implement and `pytest` all backend Pydantic schemas, ORM migrations, and Stripe mutations before syncing `frontend/src/types/api.ts` and `OfferCard.tsx`.
 2. **Server-side truth override:** `target_plan_name`, `target_plan_price_usd`, and `onboarding_url` MUST always be sourced/overridden from the PostgreSQL `Tenant` record (never trusted from LLM output); cast `Decimal` → `float(tenant.lite_plan_price_usd)` under `ConfigDict(strict=True)`, and clamp `trial_extension_days` between `7` and `tenant.max_trial_extension_days`.
 3. **Stripe v17 async rule:** Always index subscription items via dict access `sub["items"]["data"][0]["id"]` (never `sub.items`, which collides with Python's `dict.items()` method), and allow `status` in `("active", "trialing")` during subscription lookup.
+
+### Phase 4A.1 Multi-Offer Guardrails (NON-NEGOTIABLE)
+
+1. **Bounded choice:** Return 1 Primary Offer plus at most 1 optional `AlternativeOffer` (never 3+ offers, never an alternative on `PROCESS_CANCEL`).
+2. **Dual-slot server sanitization:** Run `Tenant` DB truth overrides (`Decimal` → `float` cast), `lite_price_id is None` fallback, `trial_extension_days` clamping, and `days_inactive > 14` no-discount enforcement on BOTH primary and `alternative_offer`; drop `alternative_offer` (`None`) if primary or alternative is `PROCESS_CANCEL`, if `days_inactive > 14` and alternative is `OFFER_DISCOUNT`, or if both slots share the same intent after overrides.
+3. **Anti-tampering `/resolve` check:** `ResolveRequest.selected_intent` (optional, defaults to primary `session.intent`) MUST match either the stored server-sanitized primary offer or `alternative_offer` in `session_messages.gemini_raw`; reject tampered values with HTTP `400 Bad Request` without calling Stripe.
+4. **Subscriber copy rule:** Ban internal SaaS jargon (`"downsell"`, `"churn"`, `"retention offer"`, `"telemetry"`) from `ai_message`, and ensure `ai_message` only mentions offers actually present in `classification`.
 
 ---
 

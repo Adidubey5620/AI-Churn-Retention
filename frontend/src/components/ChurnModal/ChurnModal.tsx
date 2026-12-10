@@ -5,6 +5,7 @@ import {
   AlertCircle,
   CheckCircle2,
   Clock,
+  ExternalLink,
   Loader2,
   Send,
   X,
@@ -58,9 +59,11 @@ const MAX_CHAR_LIMIT = 2000;
 const CHAR_COUNTER_THRESHOLD = 1500;
 const SESSION_TIMEOUT_MS = 15 * 60 * 1000;
 const AUTO_CLOSE_SECONDS = 3;
+const TRIAL_ONBOARDING_AUTO_CLOSE_SECONDS = 10;
 
 const TURN_ONE_CHIPS: readonly string[] = [
   "Taking a temporary break",
+  "Paying for unused tokens / seats",
   "Too expensive for our budget",
   "Haven't finished setting up",
 ];
@@ -96,9 +99,39 @@ function getOutcomeHeadline(outcome: ResolveOutcome): string {
       return "Subscription Paused";
     case "DISCOUNTED":
       return "Discount Applied";
+    case "DOWNGRADED":
+      return "Plan Updated";
+    case "TRIAL_EXTENDED":
+      return "Trial Extended";
     case "CANCELLED":
       return "Subscription Cancelled";
   }
+}
+
+function getSafeHttpUrl(rawUrl: string | null | undefined): string | null {
+  const trimmed = rawUrl?.trim();
+  if (!trimmed) {
+    return null;
+  }
+  try {
+    const parsed = new URL(trimmed);
+    if (parsed.protocol === "https:" || parsed.protocol === "http:") {
+      return parsed.toString();
+    }
+  } catch {
+    return null;
+  }
+  return null;
+}
+
+function getAutoCloseSeconds(res: ResolveResponse): number {
+  if (
+    res.outcome === "TRIAL_EXTENDED" &&
+    getSafeHttpUrl(res.onboarding_url) !== null
+  ) {
+    return TRIAL_ONBOARDING_AUTO_CLOSE_SECONDS;
+  }
+  return AUTO_CLOSE_SECONDS;
 }
 
 export function ChurnModal({
@@ -126,6 +159,7 @@ export function ChurnModal({
     | { kind: "start" }
     | { kind: "message"; text: string }
     | { kind: "resolve"; decision: UserDecision }
+    | { kind: "back_to_offer" }
     | null
   >(null);
 
@@ -153,6 +187,9 @@ export function ChurnModal({
     return {
       stripe_customer_id: telemetry.stripeCustomerId,
       subscription_tier: telemetry.tier,
+      ...(telemetry.subscriptionStatus
+        ? { subscription_status: telemetry.subscriptionStatus }
+        : {}),
       last_active_date: telemetry.lastActive,
       monthly_spend_usd: telemetry.monthlySpendUsd,
       ...(telemetry.customContext
@@ -260,6 +297,7 @@ export function ChurnModal({
       });
     }, 1000);
 
+    const closeSeconds = getAutoCloseSeconds(resolution);
     const closeTimer = setTimeout(() => {
       if (!hasClosedRef.current) {
         hasClosedRef.current = true;
@@ -269,7 +307,7 @@ export function ChurnModal({
           resolution.session_id
         );
       }
-    }, AUTO_CLOSE_SECONDS * 1000);
+    }, closeSeconds * 1000);
 
     return () => {
       clearInterval(intervalId);
@@ -390,11 +428,17 @@ export function ChurnModal({
           user_decision: decision,
         });
         setResolution(res);
-        setCountdown(AUTO_CLOSE_SECONDS);
+        setCountdown(getAutoCloseSeconds(res));
         setPhase("CONFIRMED");
       } catch (err: unknown) {
         if (err instanceof ApiError && err.isExpired) {
           setPhase("EXPIRED");
+        } else if (err instanceof ApiError && err.isConflict) {
+          setErrorMessage(err.detail);
+          setRetryTarget(
+            classification ? { kind: "back_to_offer" } : { kind: "start" }
+          );
+          setPhase("ERROR");
         } else {
           const msg =
             err instanceof ApiError
@@ -409,7 +453,7 @@ export function ChurnModal({
         setPendingDecision(null);
       }
     },
-    [isResolving, resetInactivityTimer, sessionId, telemetry.apiKey]
+    [classification, isResolving, resetInactivityTimer, sessionId, telemetry.apiKey]
   );
 
   const handleRetry = useCallback(() => {
@@ -428,6 +472,11 @@ export function ChurnModal({
       case "resolve":
         setPhase("OFFER");
         void handleDecision(retryTarget.decision);
+        break;
+      case "back_to_offer":
+        setErrorMessage(null);
+        setRetryTarget(null);
+        setPhase("OFFER");
         break;
     }
   }, [beginSession, handleDecision, retryTarget, submitUserText]);
@@ -480,31 +529,50 @@ export function ChurnModal({
 
       {/* Body */}
       {phase === "CONFIRMED" && resolution ? (
-        <div className="flex-1 min-h-0 overflow-y-auto flex flex-col items-center justify-center text-center px-6 py-10 gap-4">
-          <div className="flex h-11 w-11 items-center justify-center rounded-full border border-emerald-500/30 bg-emerald-500/10">
-            <CheckCircle2 className="h-5 w-5 text-emerald-500" />
-          </div>
-          <div className="space-y-1.5 max-w-sm">
-            <h3 className="text-base font-semibold text-zinc-100">
-              {getOutcomeHeadline(resolution.outcome)}
-            </h3>
-            <p className="text-xs text-zinc-400 leading-relaxed">
-              {resolution.confirmation_message}
-            </p>
-          </div>
-          <div className="flex flex-col items-center gap-2.5 w-full max-w-[220px] pt-2">
-            <Button
-              type="button"
-              onClick={handleCloseClick}
-              className="w-full bg-zinc-100 text-zinc-950 hover:bg-white h-9 text-xs font-medium"
-            >
-              Done
-            </Button>
-            <span className="text-[11px] text-zinc-500">
-              Closing automatically in {countdown}s
-            </span>
-          </div>
-        </div>
+        (() => {
+          const onboardingHref =
+            resolution.outcome === "TRIAL_EXTENDED"
+              ? getSafeHttpUrl(resolution.onboarding_url)
+              : null;
+          return (
+            <div className="flex-1 min-h-0 overflow-y-auto flex flex-col items-center justify-center text-center px-6 py-10 gap-4">
+              <div className="flex h-11 w-11 items-center justify-center rounded-full border border-emerald-500/30 bg-emerald-500/10">
+                <CheckCircle2 className="h-5 w-5 text-emerald-500" />
+              </div>
+              <div className="space-y-1.5 max-w-sm">
+                <h3 className="text-base font-semibold text-zinc-100">
+                  {getOutcomeHeadline(resolution.outcome)}
+                </h3>
+                <p className="text-xs text-zinc-400 leading-relaxed">
+                  {resolution.confirmation_message}
+                </p>
+              </div>
+              <div className="flex flex-col items-center gap-2.5 w-full max-w-[260px] pt-2">
+                {onboardingHref && (
+                  <a
+                    href={onboardingHref}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="inline-flex w-full items-center justify-center gap-1.5 rounded-md border border-emerald-500/40 bg-emerald-500/15 px-3 h-9 text-xs font-medium text-emerald-300 transition-colors hover:bg-emerald-500/25 hover:text-emerald-200"
+                  >
+                    <span>Open Setup Guide / Book Onboarding</span>
+                    <ExternalLink className="h-3.5 w-3.5 shrink-0" />
+                  </a>
+                )}
+                <Button
+                  type="button"
+                  onClick={handleCloseClick}
+                  className="w-full bg-zinc-100 text-zinc-950 hover:bg-white h-9 text-xs font-medium"
+                >
+                  Done
+                </Button>
+                <span className="text-[11px] text-zinc-500">
+                  Closing automatically in {countdown}s
+                </span>
+              </div>
+            </div>
+          );
+        })()
       ) : phase === "EXPIRED" ? (
         <div className="flex-1 min-h-0 overflow-y-auto flex flex-col items-center justify-center text-center px-6 py-10 gap-4">
           <div className="flex h-11 w-11 items-center justify-center rounded-full border border-zinc-800 bg-zinc-900">
@@ -596,7 +664,7 @@ export function ChurnModal({
                     onClick={handleRetry}
                     className="h-7 border-zinc-700 bg-zinc-900 text-zinc-100 hover:bg-zinc-800 text-xs"
                   >
-                    Retry
+                    {retryTarget?.kind === "back_to_offer" ? "Back" : "Retry"}
                   </Button>
                 </AlertDescription>
               </Alert>

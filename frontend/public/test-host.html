@@ -28,7 +28,7 @@
         <div class="card-body">
           <div class="d-flex justify-content-between align-items-center mb-2 flex-wrap gap-2">
             <h2 class="h6 mb-0 fw-bold">Dev Telemetry Simulator</h2>
-            <div class="d-flex gap-2">
+            <div class="d-flex gap-2 flex-wrap">
               <button
                 type="button"
                 id="preset-active"
@@ -43,10 +43,24 @@
               >
                 Preset: 21 Days Inactive (Pause test)
               </button>
+              <button
+                type="button"
+                id="preset-downsell"
+                class="btn btn-sm btn-outline-dark"
+              >
+                Preset: Wasted Tokens (Downsell test)
+              </button>
+              <button
+                type="button"
+                id="preset-trial"
+                class="btn btn-sm btn-outline-dark"
+              >
+                Preset: Trial User (Extension test)
+              </button>
             </div>
           </div>
           <div class="row g-2">
-            <div class="col-md-5">
+            <div class="col-md-4">
               <label for="sim-customer-id" class="form-label small mb-1 fw-semibold">
                 Stripe Customer ID
               </label>
@@ -58,6 +72,15 @@
                 placeholder="cus_..."
               />
             </div>
+            <div class="col-md-2">
+              <label for="sim-sub-status" class="form-label small mb-1 fw-semibold">
+                Subscription Status
+              </label>
+              <select id="sim-sub-status" class="form-select form-select-sm">
+                <option value="active" selected>active</option>
+                <option value="trialing">trialing</option>
+              </select>
+            </div>
             <div class="col-md-3">
               <label for="sim-last-active" class="form-label small mb-1 fw-semibold">
                 Last Active Date
@@ -68,7 +91,7 @@
                 class="form-control form-control-sm"
               />
             </div>
-            <div class="col-md-4">
+            <div class="col-md-3">
               <label for="sim-modal-origin" class="form-label small mb-1 fw-semibold">
                 Modal Origin
               </label>
@@ -138,9 +161,16 @@
     <script>
       (function () {
         var customerInput = document.getElementById("sim-customer-id");
+        var subStatusSelect = document.getElementById("sim-sub-status");
         var lastActiveInput = document.getElementById("sim-last-active");
         var modalOriginInput = document.getElementById("sim-modal-origin");
         var statusBanner = document.getElementById("host-status-banner");
+
+        var defaultContext = {
+          seats: "8",
+          company_name: "Acme Analytics"
+        };
+        var activeCustomContext = defaultContext;
 
         function isoDaysAgo(days) {
           var d = new Date();
@@ -158,12 +188,10 @@
             cancelSelector: "#cancel-subscription-btn",
             stripeCustomerId: customerInput.value.trim(),
             tier: "team",
+            subscriptionStatus: subStatusSelect.value,
             lastActive: lastActiveInput.value,
             monthlySpendUsd: 149,
-            customContext: {
-              seats: "8",
-              company_name: "Acme Analytics"
-            },
+            customContext: activeCustomContext,
             modalOrigin: modalOriginInput.value.trim(),
             onClose: function (detail) {
               statusBanner.classList.remove("d-none", "alert-success", "alert-secondary", "alert-warning");
@@ -184,15 +212,36 @@
 
         document.getElementById("preset-active").addEventListener("click", function () {
           lastActiveInput.value = isoDaysAgo(0);
+          subStatusSelect.value = "active";
+          activeCustomContext = defaultContext;
           syncConfig();
         });
 
         document.getElementById("preset-inactive").addEventListener("click", function () {
           lastActiveInput.value = isoDaysAgo(21);
+          subStatusSelect.value = "active";
+          activeCustomContext = defaultContext;
+          syncConfig();
+        });
+
+        document.getElementById("preset-downsell").addEventListener("click", function () {
+          lastActiveInput.value = isoDaysAgo(21);
+          subStatusSelect.value = "active";
+          activeCustomContext = {
+            usage_note: "Using 18% of monthly token quota (1.8k / 10k tokens)"
+          };
+          syncConfig();
+        });
+
+        document.getElementById("preset-trial").addEventListener("click", function () {
+          lastActiveInput.value = isoDaysAgo(5);
+          subStatusSelect.value = "trialing";
+          activeCustomContext = defaultContext;
           syncConfig();
         });
 
         customerInput.addEventListener("input", syncConfig);
+        subStatusSelect.addEventListener("change", syncConfig);
         lastActiveInput.addEventListener("change", syncConfig);
         modalOriginInput.addEventListener("input", syncConfig);
 

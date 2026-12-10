@@ -1,7 +1,7 @@
 # 01 — Product Requirements Document
 
 > **Product:** Churn-Rescue MVP
-> **Version:** 1.2 (Phase 4A Scope Expansion — 5 Intents)
+> **Version:** 1.3 (Phase 4A.1 — Bounded Multi-Offer Support)
 > **Last Updated:** 2026-12-10
 
 ---
@@ -103,29 +103,34 @@ Traditional SaaS cancellation flows use static radio buttons ("Too expensive", "
 │  │ }                                                │                   │
 │  └──────────────────────┬──────────────────────────┘                    │
 │                         │                                               │
-│  Step 5: STRIPE EXECUTION                                               │
+│  Step 5: OFFER STACK & STRIPE EXECUTION                                 │
 │  ┌──────────────────────▼──────────────────────────┐                    │
-│  │ Based on intent:                                 │                   │
-│  │                                                  │                   │
-│  │ OFFER_PAUSE →                                    │                   │
-│  │   Show "Pause for N months?" in modal            │                   │
-│  │   On accept → Stripe Pause Collection API        │                   │
-│  │                                                  │                   │
-│  │ OFFER_DISCOUNT →                                 │                   │
-│  │   Show "X% off for N months?" in modal           │                   │
-│  │   On accept → Stripe apply coupon to sub         │                   │
-│  │                                                  │                   │
-│  │ OFFER_DOWNSELL →                                 │                   │
-│  │   Show "Switch to Lite tier?" in modal           │                   │
-│  │   On accept → Stripe switch price (no proration) │                   │
-│  │                                                  │                   │
-│  │ OFFER_TRIAL_EXTENSION →                          │                   │
-│  │   Show "Extend trial + setup guide?" in modal    │                   │
-│  │   On accept → Stripe extend trial_end            │                   │
-│  │                                                  │                   │
-│  │ PROCESS_CANCEL →                                 │                   │
-│  │   Show "We're sorry to see you go" message       │                   │
-│  │   → Stripe cancel subscription at period end     │                   │
+│  │ Modal renders 1 Primary Offer card + optional   │                    │
+│  │ 1 Alternative Offer card, with ONE shared       │                    │
+│  │ "No thanks, cancel subscription" action:        │                    │
+│  │                                                 │                    │
+│  │ OFFER_PAUSE →                                   │                    │
+│  │   "Pause for N months ($0/mo)?"                 │                    │
+│  │   On accept → Stripe Pause Collection API       │                    │
+│  │                                                 │                    │
+│  │ OFFER_DISCOUNT →                                │                    │
+│  │   "X% off for N months?"                        │                    │
+│  │   On accept → Stripe apply coupon to sub        │                    │
+│  │                                                 │                    │
+│  │ OFFER_DOWNSELL →                                │                    │
+│  │   "Switch to Lite tier?"                        │                    │
+│  │   On accept → Stripe switch price (no proration)│                    │
+│  │                                                 │                    │
+│  │ OFFER_TRIAL_EXTENSION →                         │                    │
+│  │   "Extend trial + setup guide?"                 │                    │
+│  │   On accept → Stripe extend trial_end           │                    │
+│  │                                                 │                    │
+│  │ PROCESS_CANCEL (sole offer, no alternative) →   │                    │
+│  │   Show "We're sorry to see you go" message      │                    │
+│  │   → Stripe cancel subscription at period end    │                    │
+│  │                                                 │                    │
+│  │ Accepting Primary OR Alternative sends          │                    │
+│  │ selected_intent to POST /api/session/{id}/resolve│                   │
 │  └──────────────────────┬──────────────────────────┘                    │
 │                         │                                               │
 │  Step 6: CONFIRMATION                                                   │
@@ -176,22 +181,22 @@ Traditional SaaS cancellation flows use static radio buttons ("Too expensive", "
 
 | ID     | Requirement                                                                                         |
 | ------ | --------------------------------------------------------------------------------------------------- |
-| FR-4.1 | Gemini outputs a strict JSON schema with `intent`, `confidence`, `churn_reason_summary`, and `suggested_action`. |
-| FR-4.2 | `intent` is one of: `OFFER_PAUSE`, `OFFER_DISCOUNT`, `OFFER_DOWNSELL`, `OFFER_TRIAL_EXTENSION`, `PROCESS_CANCEL`. |
+| FR-4.1 | Gemini outputs a strict JSON schema with primary `intent`, `confidence`, `churn_reason_summary`, `suggested_action`, and optional bounded `alternative_offer` (max 1 alternative; `null` for `PROCESS_CANCEL`). |
+| FR-4.2 | `intent` (and `alternative_offer.intent`) is one of: `OFFER_PAUSE`, `OFFER_DISCOUNT`, `OFFER_DOWNSELL`, `OFFER_TRIAL_EXTENSION`, `PROCESS_CANCEL`. |
 | FR-4.3 | `confidence` is a float 0.0–1.0. If < 0.6, Gemini must ask a follow-up instead of classifying.      |
-| FR-4.4 | Inactive users (> 14 days) must NEVER receive `OFFER_DISCOUNT` — route via the priority hierarchy below. |
+| FR-4.4 | Inactive users (> 14 days) must NEVER receive `OFFER_DISCOUNT` in either primary or `alternative_offer` — route via the priority hierarchy below. |
 
-#### Offer-Routing Priority Hierarchy (Phase 4A)
+#### Offer-Routing Priority Hierarchy (Phase 4A.1 Bounded Multi-Offer)
 
-When multiple signals exist, classification MUST follow this strict priority order:
+When classifying, Gemini MUST return **1 Primary Offer** and **at most 1 optional Alternative Offer** using this routing matrix:
 
-1. **Explicit underutilization** (wasted tokens, unused seats, unused Pro tier) → **`OFFER_DOWNSELL`** (Secret Lite Tier Downsell; overrides passive inactivity telemetry whenever `tenant.lite_price_id` is configured).
-2. **Trialing status or setup/onboarding friction** → **`OFFER_TRIAL_EXTENSION`** (Free Time-Reset + Setup Trial Extension: `7–21` days + `tenant.onboarding_url`).
-3. **Temporary break / off-season / 21+ days inactive** without quota or onboarding complaint → **`OFFER_PAUSE`**.
-4. **Pure price objection** (active user) → **`OFFER_DISCOUNT`**.
-5. **Explicit refusal / shutdown** → **`PROCESS_CANCEL`**.
+1. **Zero current need** (project finished, no need for now, temporary break, off-season) → Primary **`OFFER_PAUSE`** (\$0/mo), with optional Alternative **`OFFER_DOWNSELL`** (\$29/mo Lite, if `tenant.lite_price_id` is configured) for users who want occasional low-volume access.
+2. **Ongoing low-volume need** (wasted tokens, unused seats, unused Pro tier) → Primary **`OFFER_DOWNSELL`** (\$29/mo Lite; overrides passive inactivity telemetry whenever `tenant.lite_price_id` is configured), with optional Alternative **`OFFER_PAUSE`** if also inactive >14d or pausing temporarily.
+3. **Trialing status or setup/onboarding friction** → Primary **`OFFER_TRIAL_EXTENSION`** (`7–21` days + `tenant.onboarding_url`) **only** (no alternative offer).
+4. **Pure price objection (active user)** → Primary **`OFFER_DISCOUNT`**, with optional Alternative **`OFFER_DOWNSELL`** (if `tenant.lite_price_id` is configured).
+5. **Explicit refusal / shutdown** → **`PROCESS_CANCEL`** **only** (no alternative offer).
 
-### FR-5: Stripe Execution
+### FR-5: Stripe Execution & Bounded Multi-Offer Resolution
 
 | ID     | Requirement                                                                                         |
 | ------ | --------------------------------------------------------------------------------------------------- |
@@ -200,9 +205,9 @@ When multiple signals exist, classification MUST follow this strict priority ord
 | FR-5.3 | `OFFER_DOWNSELL` → Switch subscription price item to `tenant.lite_price_id` (`proration_behavior="none"`). |
 | FR-5.4 | `OFFER_TRIAL_EXTENSION` → Extend `trial_end` (`7` to `tenant.max_trial_extension_days`, `proration_behavior="none"`) and surface `tenant.onboarding_url`. |
 | FR-5.5 | `PROCESS_CANCEL` → Cancel subscription at `period_end` (not immediate).                             |
-| FR-5.6 | User must explicitly accept the offer in the modal before any Stripe mutation is executed.          |
-| FR-5.7 | If the user declines the offer (or a retention mutation fails after retry) → execute `cancel_at_period_end=True`. |
-| FR-5.8 | All Stripe mutations are logged in the `ChurnSession` record with outcome and error details if any. |
+| FR-5.6 | Modal renders 1 Primary Offer card + optional 1 Alternative Offer card with **one shared** `"No thanks, cancel subscription"` action. Accepting either card submits its `selected_intent` to `POST /api/session/{id}/resolve`, which executes that specific offer after server validation. |
+| FR-5.7 | If the user declines via the shared decline action (or a retention mutation fails after retry) → execute `cancel_at_period_end=True`. |
+| FR-5.8 | All Stripe mutations are logged in the `ChurnSession` record with outcome, resolved `intent`, and error details if any. |
 
 ---
 

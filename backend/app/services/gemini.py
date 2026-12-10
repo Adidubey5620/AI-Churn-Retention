@@ -20,7 +20,11 @@ import structlog
 
 from app.config import settings
 from app.schemas.intent import ChurnIntent
-from app.schemas.session import IntentClassification, SuggestedAction
+from app.schemas.session import (
+    AlternativeOffer,
+    IntentClassification,
+    SuggestedAction,
+)
 from app.services.telemetry import INACTIVE_THRESHOLD_DAYS, PAUSE_MAX_MONTHS
 
 if TYPE_CHECKING:
@@ -36,8 +40,47 @@ FALLBACK_MODEL_NAME = "gemini-3.5-flash"
 GEMINI_TIMEOUT_SECONDS = 8
 
 # ---------------------------------------------------------------------------
-# Structured output schema for Gemini response_schema parameter (Phase 4A)
+# Structured output schema for Gemini response_schema parameter (Phase 4A.1)
 # ---------------------------------------------------------------------------
+_SUGGESTED_ACTION_BASE_PROPERTIES: dict[str, Any] = {
+    "pause_duration_months": {
+        "type": "integer",
+        "nullable": True,
+        "minimum": 1,
+        "maximum": PAUSE_MAX_MONTHS,
+    },
+    "discount_percent": {
+        "type": "integer",
+        "nullable": True,
+        "minimum": 5,
+        "maximum": 30,
+    },
+    "discount_duration_months": {
+        "type": "integer",
+        "nullable": True,
+        "minimum": 1,
+        "maximum": 3,
+    },
+    "target_plan_name": {
+        "type": "string",
+        "nullable": True,
+    },
+    "target_plan_price_usd": {
+        "type": "number",
+        "nullable": True,
+    },
+    "trial_extension_days": {
+        "type": "integer",
+        "nullable": True,
+        "minimum": 7,
+        "maximum": 30,
+    },
+    "onboarding_url": {
+        "type": "string",
+        "nullable": True,
+    },
+}
+
 GEMINI_RESPONSE_SCHEMA = {
     "type": "object",
     "properties": {
@@ -86,44 +129,45 @@ GEMINI_RESPONSE_SCHEMA = {
                                 "cancel",
                             ],
                         },
-                        "pause_duration_months": {
-                            "type": "integer",
-                            "nullable": True,
-                            "minimum": 1,
-                            "maximum": PAUSE_MAX_MONTHS,
-                        },
-                        "discount_percent": {
-                            "type": "integer",
-                            "nullable": True,
-                            "minimum": 5,
-                            "maximum": 30,
-                        },
-                        "discount_duration_months": {
-                            "type": "integer",
-                            "nullable": True,
-                            "minimum": 1,
-                            "maximum": 3,
-                        },
-                        "target_plan_name": {
-                            "type": "string",
-                            "nullable": True,
-                        },
-                        "target_plan_price_usd": {
-                            "type": "number",
-                            "nullable": True,
-                        },
-                        "trial_extension_days": {
-                            "type": "integer",
-                            "nullable": True,
-                            "minimum": 7,
-                            "maximum": 30,
-                        },
-                        "onboarding_url": {
-                            "type": "string",
-                            "nullable": True,
-                        },
+                        **_SUGGESTED_ACTION_BASE_PROPERTIES,
                     },
                     "required": ["type"],
+                },
+                "alternative_offer": {
+                    "type": "object",
+                    "nullable": True,
+                    "description": (
+                        "At most 1 optional secondary retention offer; must be null for "
+                        "PROCESS_CANCEL, OFFER_TRIAL_EXTENSION, or single-fit cases."
+                    ),
+                    "properties": {
+                        "intent": {
+                            "type": "string",
+                            "enum": [
+                                "OFFER_PAUSE",
+                                "OFFER_DISCOUNT",
+                                "OFFER_DOWNSELL",
+                                "OFFER_TRIAL_EXTENSION",
+                            ],
+                        },
+                        "suggested_action": {
+                            "type": "object",
+                            "properties": {
+                                "type": {
+                                    "type": "string",
+                                    "enum": [
+                                        "pause",
+                                        "discount",
+                                        "downsell",
+                                        "trial_extension",
+                                    ],
+                                },
+                                **_SUGGESTED_ACTION_BASE_PROPERTIES,
+                            },
+                            "required": ["type"],
+                        },
+                    },
+                    "required": ["intent", "suggested_action"],
                 },
             },
             "required": [
@@ -234,26 +278,38 @@ of five categories so the system can take the appropriate billing action.
 ## Opening Message Guidance
 {opening_guidance}
 
-## Offer-Routing Priority Hierarchy (STRICT ORDER)
-1. Explicit underutilization (wasted tokens, unused seats, unused Pro tier) -> OFFER_DOWNSELL
-   (overrides passive inactivity telemetry whenever Lite Tier Available is NOT "Not configured").
-2. Trialing status or setup/onboarding friction -> OFFER_TRIAL_EXTENSION
-   (7 to {max_trial_days} days + onboarding_url).
-3. Temporary break / off-season / 21+ days inactive without quota or onboarding complaint -> OFFER_PAUSE.
-4. Pure price objection (active user) -> OFFER_DISCOUNT.
-5. Explicit refusal / shutdown -> PROCESS_CANCEL.
+## Offer-Routing Priority Hierarchy & Bounded Choice (STRICT ORDER)
+Return 1 Primary Offer and at most 1 optional `alternative_offer` (never 3+ offers):
+1. Zero current need (finished project, no need right now, temporary break, off-season)
+   -> Primary OFFER_PAUSE ($0/mo); optional alternative_offer: OFFER_DOWNSELL (if Lite Tier Available
+   is NOT "Not configured") for subscribers who want occasional low-volume access.
+2. Ongoing low-volume need (wasted tokens, unused seats, unused Pro tier)
+   -> Primary OFFER_DOWNSELL (overrides passive inactivity telemetry whenever Lite Tier Available
+   is NOT "Not configured"); optional alternative_offer: OFFER_PAUSE if also inactive >14d or
+   stepping away temporarily.
+3. Trialing status or setup/onboarding friction -> Primary OFFER_TRIAL_EXTENSION
+   (7 to {max_trial_days} days + onboarding_url) only (alternative_offer = null).
+4. Pure price objection (active user) -> Primary OFFER_DISCOUNT; optional alternative_offer:
+   OFFER_DOWNSELL (if Lite Tier Available is NOT "Not configured").
+5. Explicit refusal / shutdown -> PROCESS_CANCEL only (alternative_offer = null).
 
 ## Classification Rules
-1. Be empathetic, concise, and human. No corporate jargon.
-2. Ask a maximum of 2 follow-up questions before classifying.
-3. {discount_rule}
-4. Do NOT classify OFFER_DOWNSELL if Lite Tier Available is "Not configured".
-5. When you have enough information, classify and present the offer naturally in ai_message.
-6. Discount caps: max 30% off, max 3 months duration.
-7. Pause caps: max {PAUSE_MAX_MONTHS} months.
-8. Trial extension bounds: 7 to {max_trial_days} days.
-9. If confidence < 0.6, do NOT classify — ask a follow-up question instead.
-10. Set ready_to_classify=false and omit classification when asking follow-ups.
+1. Be empathetic, concise, and human. Banned jargon: NEVER say "downsell", "churn",
+   "retention offer", or "telemetry" to the subscriber in ai_message.
+2. Bounded choice rule: Include `alternative_offer` ONLY when two distinct retention options
+   genuinely fit (e.g., Pause + Lite, or active Discount + Lite). Leave `alternative_offer = null`
+   for OFFER_TRIAL_EXTENSION, single-fit cases, and PROCESS_CANCEL.
+3. Copy alignment rule: `ai_message` MUST only mention offers that are actually present in
+   `classification` (never promise an option you did not return in primary or `alternative_offer`).
+4. Ask a maximum of 2 follow-up questions before classifying.
+5. {discount_rule} Do NOT return OFFER_DISCOUNT in `alternative_offer` when days_inactive > {INACTIVE_THRESHOLD_DAYS}.
+6. Do NOT classify OFFER_DOWNSELL (in primary or `alternative_offer`) if Lite Tier Available is "Not configured".
+7. When you have enough information, classify and present the offer(s) naturally in ai_message.
+8. Discount caps: max 30% off, max 3 months duration.
+9. Pause caps: max {PAUSE_MAX_MONTHS} months.
+10. Trial extension bounds: 7 to {max_trial_days} days.
+11. If confidence < 0.6, do NOT classify — ask a follow-up question instead.
+12. Set ready_to_classify=false and omit classification when asking follow-ups.
 """
 
 
@@ -287,40 +343,29 @@ def _build_gemini_messages(
     return messages
 
 
-def _apply_server_side_overrides(
-    raw: dict,
+def _sanitize_offer_slot(
+    intent: str,
+    action: dict[str, Any],
     days_inactive: int,
-    tenant: Tenant | None = None,
-) -> dict:
-    """Apply deterministic post-LLM safety and Tenant DB truth overrides.
-
-    1. Missing Lite plan fallback: OFFER_DOWNSELL with tenant.lite_price_id is None
-       rewrites to OFFER_PAUSE (>14d inactive) or OFFER_DISCOUNT (active).
-    2. Inactive guard: strictly scoped to OFFER_DISCOUNT -> OFFER_PAUSE when
-       days_inactive > 14 (never overrides OFFER_DOWNSELL or OFFER_TRIAL_EXTENSION).
-    3. Tenant DB truth overrides:
-       - OFFER_DOWNSELL: overwrite target_plan_name and float(lite_plan_price_usd).
-       - OFFER_TRIAL_EXTENSION: clamp trial_extension_days to 7..max_trial_extension_days
-         and overwrite onboarding_url from Tenant.
-    """
-    classification = raw.get("classification")
-    if not classification:
-        return raw
-
-    intent = classification.get("intent")
-    action = classification.setdefault("suggested_action", {})
+    tenant: Tenant | None,
+    *,
+    is_alternative: bool = False,
+) -> tuple[str, dict[str, Any]]:
+    """Run deterministic fallback, cap, and Tenant DB truth overrides on one offer slot."""
+    clean_action = dict(action or {})
 
     # 1. Missing Lite plan fallback
     if intent == "OFFER_DOWNSELL" and (tenant is None or not tenant.lite_price_id):
         if days_inactive > INACTIVE_THRESHOLD_DAYS:
             logger.warning(
                 "downsell_fallback_applied",
+                slot="alternative" if is_alternative else "primary",
                 fallback_intent="OFFER_PAUSE",
                 days_inactive=days_inactive,
                 reason="lite_price_id_missing",
             )
-            classification["intent"] = "OFFER_PAUSE"
-            classification["suggested_action"] = {
+            intent = "OFFER_PAUSE"
+            clean_action = {
                 "type": "pause",
                 "pause_duration_months": 2,
                 "discount_percent": None,
@@ -333,12 +378,13 @@ def _apply_server_side_overrides(
         else:
             logger.warning(
                 "downsell_fallback_applied",
+                slot="alternative" if is_alternative else "primary",
                 fallback_intent="OFFER_DISCOUNT",
                 days_inactive=days_inactive,
                 reason="lite_price_id_missing",
             )
-            classification["intent"] = "OFFER_DISCOUNT"
-            classification["suggested_action"] = {
+            intent = "OFFER_DISCOUNT"
+            clean_action = {
                 "type": "discount",
                 "pause_duration_months": None,
                 "discount_percent": 20,
@@ -348,11 +394,14 @@ def _apply_server_side_overrides(
                 "trial_extension_days": None,
                 "onboarding_url": None,
             }
-        intent = classification["intent"]
-        action = classification["suggested_action"]
 
-    # 2. Inactive guard — strictly scoped to OFFER_DISCOUNT -> OFFER_PAUSE
-    if days_inactive > INACTIVE_THRESHOLD_DAYS and intent == "OFFER_DISCOUNT":
+    # 2. Inactive guard — convert primary OFFER_DISCOUNT -> OFFER_PAUSE when >14d inactive.
+    #    (For alternative_offer, OFFER_DISCOUNT when >14d inactive is stripped/dropped below.)
+    if (
+        not is_alternative
+        and days_inactive > INACTIVE_THRESHOLD_DAYS
+        and intent == "OFFER_DISCOUNT"
+    ):
         logger.warning(
             "intent_override_applied",
             original_intent="OFFER_DISCOUNT",
@@ -360,8 +409,8 @@ def _apply_server_side_overrides(
             days_inactive=days_inactive,
             reason="inactive_user_discount_guard",
         )
-        classification["intent"] = "OFFER_PAUSE"
-        classification["suggested_action"] = {
+        intent = "OFFER_PAUSE"
+        clean_action = {
             "type": "pause",
             "pause_duration_months": PAUSE_MAX_MONTHS,
             "discount_percent": None,
@@ -371,23 +420,21 @@ def _apply_server_side_overrides(
             "trial_extension_days": None,
             "onboarding_url": None,
         }
-        intent = "OFFER_PAUSE"
-        action = classification["suggested_action"]
 
     # 3. Enforce pause duration cap
-    if intent == "OFFER_PAUSE" or action.get("type") == "pause":
-        cap = action.get("pause_duration_months") or PAUSE_MAX_MONTHS
+    if intent == "OFFER_PAUSE" or clean_action.get("type") == "pause":
+        cap = clean_action.get("pause_duration_months") or PAUSE_MAX_MONTHS
         if cap > PAUSE_MAX_MONTHS:
             logger.warning(
                 "pause_duration_capped",
                 original=cap,
                 cap=PAUSE_MAX_MONTHS,
             )
-            action["pause_duration_months"] = PAUSE_MAX_MONTHS
+            clean_action["pause_duration_months"] = PAUSE_MAX_MONTHS
 
     # 4. Tenant DB truth overrides for OFFER_DOWNSELL
     if intent == "OFFER_DOWNSELL" and tenant is not None:
-        classification["suggested_action"] = {
+        clean_action = {
             "type": "downsell",
             "pause_duration_months": None,
             "discount_percent": None,
@@ -405,9 +452,9 @@ def _apply_server_side_overrides(
     # 5. Tenant DB truth overrides for OFFER_TRIAL_EXTENSION
     if intent == "OFFER_TRIAL_EXTENSION":
         max_days = tenant.max_trial_extension_days if tenant is not None else 21
-        raw_days = action.get("trial_extension_days")
+        raw_days = clean_action.get("trial_extension_days")
         clamped_days = min(max(int(raw_days) if raw_days is not None else 14, 7), max_days)
-        classification["suggested_action"] = {
+        clean_action = {
             "type": "trial_extension",
             "pause_duration_months": None,
             "discount_percent": None,
@@ -416,17 +463,73 @@ def _apply_server_side_overrides(
             "target_plan_price_usd": None,
             "trial_extension_days": clamped_days,
             "onboarding_url": (
-                tenant.onboarding_url if tenant is not None else action.get("onboarding_url")
+                tenant.onboarding_url
+                if tenant is not None
+                else clean_action.get("onboarding_url")
             ),
         }
+
+    return intent, clean_action
+
+
+def _apply_server_side_overrides(
+    raw: dict,
+    days_inactive: int,
+    tenant: Tenant | None = None,
+) -> dict:
+    """Apply deterministic post-LLM safety and Tenant DB truth overrides on both slots."""
+    classification = raw.get("classification")
+    if not classification:
+        return raw
+
+    prim_intent, prim_action = _sanitize_offer_slot(
+        str(classification.get("intent") or ""),
+        classification.get("suggested_action") or {},
+        days_inactive,
+        tenant,
+        is_alternative=False,
+    )
+    classification["intent"] = prim_intent
+    classification["suggested_action"] = prim_action
+
+    alt_raw = classification.get("alternative_offer")
+    if isinstance(alt_raw, dict):
+        alt_intent, alt_action = _sanitize_offer_slot(
+            str(alt_raw.get("intent") or ""),
+            alt_raw.get("suggested_action") or {},
+            days_inactive,
+            tenant,
+            is_alternative=True,
+        )
+        should_drop = (
+            prim_intent == ChurnIntent.PROCESS_CANCEL.value
+            or alt_intent == ChurnIntent.PROCESS_CANCEL.value
+            or (
+                days_inactive > INACTIVE_THRESHOLD_DAYS
+                and alt_intent == ChurnIntent.OFFER_DISCOUNT.value
+            )
+            or alt_intent == prim_intent
+        )
+        if should_drop:
+            logger.info(
+                "alternative_offer_dropped",
+                primary_intent=prim_intent,
+                alternative_intent=alt_intent,
+                days_inactive=days_inactive,
+            )
+            classification["alternative_offer"] = None
+        else:
+            classification["alternative_offer"] = {
+                "intent": alt_intent,
+                "suggested_action": alt_action,
+            }
 
     return raw
 
 
-def _parse_classification(raw_classification: dict) -> IntentClassification:
-    """Parse and validate Gemini's classification dict into our Pydantic schema."""
-    action_data = raw_classification.get("suggested_action", {})
-    suggested_action = SuggestedAction(
+def _parse_suggested_action(action_data: dict) -> SuggestedAction:
+    """Validate and construct a SuggestedAction Pydantic model from dict data."""
+    return SuggestedAction(
         type=action_data["type"],
         pause_duration_months=action_data.get("pause_duration_months"),
         discount_percent=action_data.get("discount_percent"),
@@ -436,11 +539,25 @@ def _parse_classification(raw_classification: dict) -> IntentClassification:
         trial_extension_days=action_data.get("trial_extension_days"),
         onboarding_url=action_data.get("onboarding_url"),
     )
+
+
+def _parse_classification(raw_classification: dict) -> IntentClassification:
+    """Parse and validate Gemini's classification dict into our Pydantic schema."""
+    suggested_action = _parse_suggested_action(raw_classification.get("suggested_action", {}))
+    alt_raw = raw_classification.get("alternative_offer")
+    alternative_offer: AlternativeOffer | None = None
+    if isinstance(alt_raw, dict):
+        alternative_offer = AlternativeOffer(
+            intent=ChurnIntent(alt_raw["intent"]),
+            suggested_action=_parse_suggested_action(alt_raw.get("suggested_action", {})),
+        )
+
     return IntentClassification(
         intent=ChurnIntent(raw_classification["intent"]),
         confidence=float(raw_classification["confidence"]),
         churn_reason_summary=raw_classification["churn_reason_summary"][:500],
         suggested_action=suggested_action,
+        alternative_offer=alternative_offer,
     )
 
 
@@ -532,6 +649,8 @@ async def call_gemini(
                 )
                 ready = False
                 classification = None
+            else:
+                raw["classification"] = classification.model_dump(mode="json")
         except Exception as exc:
             logger.error("classification_parse_error", error=str(exc), raw=raw)
             ready = False

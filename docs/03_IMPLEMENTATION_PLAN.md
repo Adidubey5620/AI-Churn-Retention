@@ -1,7 +1,7 @@
 # 03 — Implementation Plan
 
 > **Product:** Churn-Rescue MVP
-> **Version:** 1.2 (Phase 3 Closed — Phase 4A–4C Roadmap)
+> **Version:** 1.3 (Phase 4A Closed — Phase 4A.1 Bounded Multi-Offer Next)
 > **Last Updated:** 2026-12-10
 
 ---
@@ -230,24 +230,46 @@ Phase 1                    Phase 2                    Phase 3
 
 ---
 
-## Phase 4A: Offer 2 (Lite Tier Downsell) & Offer 3 (Trial Extension) [ ] NEXT
+## Phase 4A: Offer 2 (Lite Tier Downsell) & Offer 3 (Trial Extension) [x] COMPLETE
 
 **Goal:** Expand from 3 intents to 5 intents (`OFFER_DOWNSELL` and `OFFER_TRIAL_EXTENSION`), enforcing backend-first schema locking, server-side `Tenant` truth overrides, and Stripe v17 async mutations.
 
+**Status:** Complete (27 passing backend `pytest` tests, `churn-rescue.min.js` at `1,463` bytes gzipped / `3,144` bytes raw, `pnpm lint` & `pnpm build` clean).
+
+### Part 1: Backend + `pytest` [x]
+
+- [x] **Step 4A.1 — Tenant & Session Schema + Alembic Migration:** Add `lite_price_id`, `lite_plan_name`, `lite_plan_price_usd`, `onboarding_url`, and `max_trial_extension_days` (default `21`) to `Tenant` (`models/tenant.py`), add nullable `subscription_status` (`String(30)`) to `ChurnSession` (`models/session.py`), generate a single Alembic migration, and update `seed_dev.py` to read `DEV_LITE_PRICE_ID` from `.env` alongside dev Lite tier & onboarding values.
+- [x] **Step 4A.2 — Strict Pydantic Contracts:** Update `ChurnIntent` (`schemas/intent.py`), `SessionStartRequest` (optional `subscription_status: str | None = None`), `SuggestedAction` (`type`, `target_plan_name`, `target_plan_price_usd`, `trial_extension_days`, `onboarding_url`), and `ResolveResponse` (`"DOWNGRADED"`, `"TRIAL_EXTENDED"`, optional `onboarding_url`).
+- [x] **Step 4A.3 — Gemini Priority Hierarchy & Truth Overrides:** Update `services/gemini.py` system prompt + `GEMINI_RESPONSE_SCHEMA` with the 5-level offer-routing priority hierarchy; always override `target_plan_name`, `target_plan_price_usd`, and `onboarding_url` from the PostgreSQL `Tenant` record and clamp `trial_extension_days` to `7..tenant.max_trial_extension_days`.
+- [x] **Step 4A.4 — Stripe v17 Downsell & Trial Extension:** Update `services/stripe_engine.py` and `api/session.py` to support `status` in `("active", "trialing")`, use `sub["items"]["data"][0]["id"]` (never `sub.items`), implement `apply_downsell()` and `apply_trial_extension()` with `proration_behavior="none"`, deterministic idempotency keys, 1 retry on 429/5xx, and mandatory fallback `cancel_at_period_end=True`.
+- [x] **Step 4A.5 — Phase 4A Backend `pytest` Gate:** Add comprehensive tests covering `OFFER_DOWNSELL`, `OFFER_TRIAL_EXTENSION`, `Tenant` truth overrides, `trial_extension_days` clamping, `trialing` subscription resolution, `sub["items"]["data"][0]["id"]` indexing, and mandatory fallback cancel.
+
+### Part 2: Frontend Sync [x]
+
+- [x] **Step 4A.6 — Types & Zod Sync:** Update `frontend/src/types/api.ts` to match backend schemas 1-to-1 (`OFFER_DOWNSELL`, `OFFER_TRIAL_EXTENSION`, `"DOWNGRADED"`, `"TRIAL_EXTENDED"`, `onboarding_url`, `subscription_status`).
+- [x] **Step 4A.7 — `OfferCard.tsx` & `ChurnModal.tsx`:** Add `OFFER_DOWNSELL` and `OFFER_TRIAL_EXTENSION` cards in `OfferCard.tsx` and render optional `onboarding_url` CTA on `CONFIRMED` screen in `ChurnModal.tsx`.
+- [x] **Step 4A.8 — `embed.ts` & `test-host.html`:** Support optional `subscriptionStatus` in `ChurnRescueInitConfig` / `embed.ts` and add downsell/trial simulation presets in `public/test-host.html`.
+- [x] **Step 4A.9 — Frontend Gate:** Run `pnpm lint` and `pnpm build` (rebuilding `churn-rescue.min.js` < 15 KB gzipped) with 0 errors and 0 warnings.
+
+---
+
+## Phase 4A.1: Bounded Multi-Offer Engine (Primary + Optional Alternative) [ ] NEXT
+
+**Goal:** Enable Gemini to return 1 Primary Offer plus at most 1 bounded `AlternativeOffer` (e.g. finished project → Pause primary + Lite Downsell alternative), validated end-to-end without requiring any DB migration.
+
 ### Part 1: Backend + `pytest` [ ]
 
-- [ ] **Step 4A.1 — Tenant & Session Schema + Alembic Migration:** Add `lite_price_id`, `lite_plan_name`, `lite_plan_price_usd`, `onboarding_url`, and `max_trial_extension_days` (default `21`) to `Tenant` (`models/tenant.py`), add nullable `subscription_status` (`String(30)`) to `ChurnSession` (`models/session.py`), generate a single Alembic migration, and update `seed_dev.py` to read `DEV_LITE_PRICE_ID` from `.env` alongside dev Lite tier & onboarding values.
-- [ ] **Step 4A.2 — Strict Pydantic Contracts:** Update `ChurnIntent` (`schemas/intent.py`), `SessionStartRequest` (optional `subscription_status: str | None = None`), `SuggestedAction` (`type`, `target_plan_name`, `target_plan_price_usd`, `trial_extension_days`, `onboarding_url`), and `ResolveResponse` (`"DOWNGRADED"`, `"TRIAL_EXTENDED"`, optional `onboarding_url`).
-- [ ] **Step 4A.3 — Gemini Priority Hierarchy & Truth Overrides:** Update `services/gemini.py` system prompt + `GEMINI_RESPONSE_SCHEMA` with the 5-level offer-routing priority hierarchy; always override `target_plan_name`, `target_plan_price_usd`, and `onboarding_url` from the PostgreSQL `Tenant` record and clamp `trial_extension_days` to `7..tenant.max_trial_extension_days`.
-- [ ] **Step 4A.4 — Stripe v17 Downsell & Trial Extension:** Update `services/stripe_engine.py` and `api/session.py` to support `status` in `("active", "trialing")`, use `sub["items"]["data"][0]["id"]` (never `sub.items`), implement `apply_downsell()` and `apply_trial_extension()` with `proration_behavior="none"`, deterministic idempotency keys, 1 retry on 429/5xx, and mandatory fallback `cancel_at_period_end=True`.
-- [ ] **Step 4A.5 — Phase 4A Backend `pytest` Gate:** Add comprehensive tests covering `OFFER_DOWNSELL`, `OFFER_TRIAL_EXTENSION`, `Tenant` truth overrides, `trial_extension_days` clamping, `trialing` subscription resolution, `sub["items"]["data"][0]["id"]` indexing, and mandatory fallback cancel.
+- [ ] **Step 4A.1.1 — Multi-Offer Schemas:** Add `AlternativeOffer` (`intent`, `suggested_action`) and `alternative_offer: AlternativeOffer | None = None` on `IntentClassification` (`schemas/session.py`), and add optional `selected_intent: ChurnIntent | None = None` on `ResolveRequest`.
+- [ ] **Step 4A.1.2 — Gemini Prompt, Schema & Dual-Slot Sanitization:** Update `services/gemini.py` system prompt (finished-project Pause-first hierarchy, bounded choice rule, copy alignment rule, banned-jargon rule) and `GEMINI_RESPONSE_SCHEMA` with nullable `alternative_offer`. Apply `Tenant` truth overrides (`Decimal` → `float`), `lite_price_id` fallback, `trial_extension_days` clamping, and `days_inactive > 14` discount rules to both primary and `alternative_offer`, dropping `alternative_offer` under all 4 conflict/dedup/cancel rules.
+- [ ] **Step 4A.1.3 — `/resolve` Anti-Tampering & Sanitized `gemini_raw` Persistence:** Persist post-override sanitized `classification` (including `alternative_offer`) in `session_messages.gemini_raw`; validate `selected_intent` on `/resolve` against stored offers (returning `400 Bad Request` on tampered intents without calling Stripe), execute the selected offer's Stripe mutation, update `session.intent = chosen_intent`, and preserve `409 Conflict` without fallback cancel.
+- [ ] **Step 4A.1.4 — Backend `pytest` Gate:** Extend `tests/test_phase4a_offers.py` covering dual-slot sanitization, 4 drop rules, `selected_intent` routing for `alternative_offer`, HTTP `400` anti-tampering rejection, and `409` preservation.
 
 ### Part 2: Frontend Sync [ ]
 
-- [ ] **Step 4A.6 — Types & Zod Sync:** Update `frontend/src/types/api.ts` to match backend schemas 1-to-1 (`OFFER_DOWNSELL`, `OFFER_TRIAL_EXTENSION`, `"DOWNGRADED"`, `"TRIAL_EXTENDED"`, `onboarding_url`, `subscription_status`).
-- [ ] **Step 4A.7 — `OfferCard.tsx` & `ChurnModal.tsx`:** Add `OFFER_DOWNSELL` and `OFFER_TRIAL_EXTENSION` cards in `OfferCard.tsx` and render optional `onboarding_url` CTA on `CONFIRMED` screen in `ChurnModal.tsx`.
-- [ ] **Step 4A.8 — `embed.ts` & `test-host.html`:** Support optional `subscriptionStatus` in `ChurnRescueInitConfig` / `embed.ts` and add downsell/trial simulation presets in `public/test-host.html`.
-- [ ] **Step 4A.9 — Frontend Gate:** Run `pnpm lint` and `pnpm build` (rebuilding `churn-rescue.min.js` < 15 KB gzipped) with 0 errors and 0 warnings.
+- [ ] **Step 4A.1.5 — Frontend Types & Client Sync:** Add `AlternativeOffer` and `alternative_offer` to `frontend/src/types/api.ts`, add `selected_intent` to `ResolveRequest`, and verify `api-client.ts` passes `selected_intent` cleanly.
+- [ ] **Step 4A.1.6 — Bounded Offer Stack UI (`OfferCard.tsx` & `ChurnModal.tsx`):** Render 1 Primary offer card + compact optional Alternative offer card with per-button loading spinner (`pendingIntent`) and ONE shared `"No thanks, cancel subscription"` action; support `409` `"Back"` recovery returning to the offer stack so the subscriber can accept the alternative offer.
+- [ ] **Step 4A.1.7 — Host Simulator Preset Cleanup (`public/test-host.html`):** Ensure all presets cleanly reset sticky `customContext` and `subscriptionStatus` when switching scenarios.
+- [ ] **Step 4A.1.8 — Frontend Gate:** Run `pnpm lint` and `pnpm build` (rebuilding `churn-rescue.min.js` < 15 KB gzipped) with 0 errors and 0 warnings.
 
 ---
 

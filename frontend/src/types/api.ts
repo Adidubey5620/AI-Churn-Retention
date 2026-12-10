@@ -3,11 +3,18 @@ import { z } from "zod";
 // ---------------------------------------------------------------------------
 // Intent & Session Enums (1-to-1 with backend/app/schemas/)
 // ---------------------------------------------------------------------------
-export type ChurnIntent = "OFFER_PAUSE" | "OFFER_DISCOUNT" | "PROCESS_CANCEL";
+export type ChurnIntent =
+  | "OFFER_PAUSE"
+  | "OFFER_DISCOUNT"
+  | "OFFER_DOWNSELL"
+  | "OFFER_TRIAL_EXTENSION"
+  | "PROCESS_CANCEL";
 
 export const ChurnIntentSchema = z.enum([
   "OFFER_PAUSE",
   "OFFER_DISCOUNT",
+  "OFFER_DOWNSELL",
+  "OFFER_TRIAL_EXTENSION",
   "PROCESS_CANCEL",
 ]);
 
@@ -21,7 +28,12 @@ export type ResolveSessionStatus = "COMPLETED" | "STRIPE_ERROR";
 
 export type ExpireSessionStatus = "EXPIRED" | "COMPLETED" | "STRIPE_ERROR";
 
-export type ResolveOutcome = "PAUSED" | "DISCOUNTED" | "CANCELLED";
+export type ResolveOutcome =
+  | "PAUSED"
+  | "DISCOUNTED"
+  | "DOWNGRADED"
+  | "TRIAL_EXTENDED"
+  | "CANCELLED";
 
 export type UserDecision = "ACCEPT" | "DECLINE";
 
@@ -31,6 +43,7 @@ export type UserDecision = "ACCEPT" | "DECLINE";
 export interface SessionStartRequest {
   stripe_customer_id: string;
   subscription_tier: string;
+  subscription_status?: string | null | undefined;
   last_active_date: string;
   monthly_spend_usd: number;
   custom_context?: Record<string, string> | null | undefined;
@@ -58,7 +71,7 @@ export const SessionStartResponseSchema = z.object({
 export type SessionStartResponse = z.infer<typeof SessionStartResponseSchema>;
 
 export const SuggestedActionSchema = z.object({
-  type: z.enum(["pause", "discount", "cancel"]),
+  type: z.enum(["pause", "discount", "downsell", "trial_extension", "cancel"]),
   pause_duration_months: z.number().int().min(1).max(3).nullable().optional(),
   discount_percent: z.number().int().min(5).max(50).nullable().optional(),
   discount_duration_months: z
@@ -68,6 +81,10 @@ export const SuggestedActionSchema = z.object({
     .max(6)
     .nullable()
     .optional(),
+  target_plan_name: z.string().max(100).nullable().optional(),
+  target_plan_price_usd: z.number().min(0).nullable().optional(),
+  trial_extension_days: z.number().int().min(7).max(30).nullable().optional(),
+  onboarding_url: z.string().max(500).nullable().optional(),
 });
 
 export type SuggestedAction = z.infer<typeof SuggestedActionSchema>;
@@ -99,10 +116,17 @@ export type MessageResponse = z.infer<typeof MessageResponseSchema>;
 
 export const ResolveResponseSchema = z.object({
   session_id: z.string().uuid(),
-  outcome: z.enum(["PAUSED", "DISCOUNTED", "CANCELLED"]),
+  outcome: z.enum([
+    "PAUSED",
+    "DISCOUNTED",
+    "DOWNGRADED",
+    "TRIAL_EXTENDED",
+    "CANCELLED",
+  ]),
   stripe_action_taken: z.string(),
   stripe_subscription_id: z.string().regex(/^sub_[a-zA-Z0-9]+$/),
   confirmation_message: z.string(),
+  onboarding_url: z.string().nullable().optional(),
   session_status: z.enum(["COMPLETED", "STRIPE_ERROR"]),
 });
 
@@ -130,6 +154,7 @@ export const ChurnRescueTelemetrySchema = z.object({
   apiKey: z.string().min(1),
   stripeCustomerId: z.string().regex(/^cus_[a-zA-Z0-9]+$/),
   tier: z.string().min(1),
+  subscriptionStatus: z.string().min(1).max(30).nullable().optional(),
   lastActive: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
   monthlySpendUsd: z.number().min(0).max(100000),
   customContext: z.record(z.string(), z.string()).optional(),

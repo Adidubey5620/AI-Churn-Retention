@@ -65,6 +65,15 @@ class SuggestedAction(BaseModel):
     onboarding_url: str | None = Field(default=None, max_length=500)
 
 
+class AlternativeOffer(BaseModel):
+    """Bounded optional secondary retention offer."""
+
+    model_config = ConfigDict(strict=True, frozen=True)
+
+    intent: ChurnIntent
+    suggested_action: SuggestedAction
+
+
 class IntentClassification(BaseModel):
     """Result of Gemini intent classification for the session."""
 
@@ -74,6 +83,7 @@ class IntentClassification(BaseModel):
     confidence: float = Field(..., ge=0, le=1)
     churn_reason_summary: str = Field(..., max_length=500)
     suggested_action: SuggestedAction
+    alternative_offer: AlternativeOffer | None = None
 
 
 class MessageResponse(BaseModel):
@@ -95,6 +105,15 @@ class ResolveRequest(BaseModel):
     model_config = ConfigDict(strict=True, frozen=True)
 
     user_decision: Literal["ACCEPT", "DECLINE"]
+    selected_intent: ChurnIntent | None = None
+
+    @field_validator("selected_intent", mode="before")
+    @classmethod
+    def parse_selected_intent(cls, value: object) -> object:
+        """Accept ChurnIntent string values from JSON under strict=True."""
+        if isinstance(value, str):
+            return ChurnIntent(value)
+        return value
 
 
 class ResolveResponse(BaseModel):

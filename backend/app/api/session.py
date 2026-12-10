@@ -247,12 +247,17 @@ async def send_message(
     except GeminiFallbackError as exc:
         log.error("gemini_fallback_on_message", error=str(exc))
 
-    # Persist AI response
+    # Persist post-override sanitized AI response (authoritative source for /resolve)
+    persisted_raw: dict | None = dict(raw_response) if raw_response else None
+    if intent_classified and classification:
+        persisted_raw = persisted_raw or {}
+        persisted_raw["classification"] = classification.model_dump(mode="json")
+
     ai_msg = SessionMessage(
         session_id=session.id,
         role="assistant",
         content=ai_message,
-        gemini_raw=raw_response or None,
+        gemini_raw=persisted_raw,
     )
     db.add(ai_msg)
 
@@ -288,36 +293,71 @@ async def send_message(
     )
 
 
-def _extract_suggested_action_params(
+def _extract_offered_actions(
     session: ChurnSession,
-) -> tuple[int, int, int, int]:
-    """Extract (pause_months, discount_percent, discount_months, trial_extension_days) from messages."""
-    pause_months = 3
-    discount_percent = 20
-    discount_months = 3
-    trial_extension_days = 14
-
+    primary_intent: ChurnIntent,
+) -> dict[ChurnIntent, dict[str, object]]:
+    """Build {intent: suggested_action_dict} from the latest sanitized classification message."""
     for msg in sorted(session.messages, key=lambda m: m.created_at, reverse=True):
         if msg.role == "assistant" and isinstance(msg.gemini_raw, dict):
             classification = msg.gemini_raw.get("classification")
             if isinstance(classification, dict):
-                action = classification.get("suggested_action")
-                if isinstance(action, dict):
-                    if action.get("pause_duration_months") is not None:
-                        pause_months = int(action["pause_duration_months"])
-                    if action.get("discount_percent") is not None:
-                        discount_percent = int(action["discount_percent"])
-                    if action.get("discount_duration_months") is not None:
-                        discount_months = int(action["discount_duration_months"])
-                    if action.get("trial_extension_days") is not None:
-                        trial_extension_days = int(action["trial_extension_days"])
-                    break
+                offered: dict[ChurnIntent, dict[str, object]] = {}
+                try:
+                    msg_primary = ChurnIntent(
+                        str(classification.get("intent") or primary_intent.value)
+                    )
+                except ValueError:
+                    msg_primary = primary_intent
+                primary_action = classification.get("suggested_action")
+                offered[msg_primary] = (
+                    dict(primary_action) if isinstance(primary_action, dict) else {}
+                )
 
-    return pause_months, discount_percent, discount_months, trial_extension_days
+                alt = classification.get("alternative_offer")
+                if isinstance(alt, dict) and alt.get("intent") is not None:
+                    try:
+                        alt_intent = ChurnIntent(str(alt["intent"]))
+                        alt_action = alt.get("suggested_action")
+                        offered[alt_intent] = (
+                            dict(alt_action) if isinstance(alt_action, dict) else {}
+                        )
+                    except ValueError:
+                        pass
+
+                return offered
+
+    # Backward compatibility for minimal fixtures without a stored gemini_raw row
+    return {primary_intent: {}}
+
+
+def _action_params_from_dict(action: dict[str, object]) -> tuple[int, int, int, int]:
+    """Extract (pause_months, discount_percent, discount_months, trial_days) with defaults."""
+    pause_months = (
+        int(action["pause_duration_months"])  # type: ignore[arg-type]
+        if action.get("pause_duration_months") is not None
+        else 3
+    )
+    discount_percent = (
+        int(action["discount_percent"])  # type: ignore[arg-type]
+        if action.get("discount_percent") is not None
+        else 20
+    )
+    discount_months = (
+        int(action["discount_duration_months"])  # type: ignore[arg-type]
+        if action.get("discount_duration_months") is not None
+        else 3
+    )
+    trial_days = (
+        int(action["trial_extension_days"])  # type: ignore[arg-type]
+        if action.get("trial_extension_days") is not None
+        else 14
+    )
+    return pause_months, discount_percent, discount_months, trial_days
 
 
 # ---------------------------------------------------------------------------
-# POST /api/session/{session_id}/resolve — Phase 2 + Phase 4A Stripe Execution
+# POST /api/session/{session_id}/resolve — Phase 2 + Phase 4A/4A.1 Stripe Execution
 # ---------------------------------------------------------------------------
 @router.post("/{session_id}/resolve", response_model=ResolveResponse)
 @limiter.limit("10/minute")
@@ -333,6 +373,7 @@ async def resolve_session(
         session_id=str(session_id),
         tenant_id=str(tenant.id),
         decision=body.user_decision,
+        selected_intent=body.selected_intent.value if body.selected_intent else None,
     )
     log.info("session_resolve_requested")
 
@@ -345,15 +386,34 @@ async def resolve_session(
         )
 
     try:
-        intent = ChurnIntent(session.intent)
+        primary_intent = ChurnIntent(session.intent)
     except ValueError as exc:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail=f"Invalid classified intent on session: {session.intent}",
         ) from exc
 
+    offered_actions = _extract_offered_actions(session, primary_intent)
+
+    if body.user_decision == "ACCEPT":
+        chosen_intent = body.selected_intent or primary_intent
+        if body.selected_intent is not None and body.selected_intent not in offered_actions:
+            log.warning(
+                "resolve_selected_intent_rejected",
+                selected_intent=body.selected_intent.value,
+                allowed_intents=[i.value for i in offered_actions],
+            )
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Selected offer was not offered in this session.",
+            )
+        chosen_action = offered_actions.get(chosen_intent, {})
+    else:
+        chosen_intent = primary_intent
+        chosen_action = offered_actions.get(primary_intent, {})
+
     pause_months, discount_percent, discount_months, trial_days = (
-        _extract_suggested_action_params(session)
+        _action_params_from_dict(chosen_action)
     )
 
     try:
@@ -361,7 +421,7 @@ async def resolve_session(
             session_id=str(session.id),
             stripe_customer_id=session.stripe_customer_id,
             existing_subscription_id=session.stripe_subscription_id,
-            intent=intent,
+            intent=chosen_intent,
             user_decision=body.user_decision,
             pause_duration_months=pause_months,
             discount_percent=discount_percent,
@@ -406,6 +466,8 @@ async def resolve_session(
             ),
         ) from exc
 
+    if body.user_decision == "ACCEPT":
+        session.intent = chosen_intent.value
     session.stripe_subscription_id = result.stripe_subscription_id
     session.user_decision = body.user_decision
     session.outcome = result.db_outcome
@@ -416,6 +478,7 @@ async def resolve_session(
 
     log.info(
         "session_resolved",
+        intent=session.intent,
         outcome=result.outcome,
         stripe_action_taken=result.stripe_action_taken,
         stripe_subscription_id=result.stripe_subscription_id,
