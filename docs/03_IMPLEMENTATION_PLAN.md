@@ -253,23 +253,23 @@ Phase 1                    Phase 2                    Phase 3
 
 ---
 
-## Phase 4A.1: Bounded Multi-Offer Engine (Primary + Optional Alternative) [ ] NEXT
+## Phase 4A.1: Bounded Multi-Offer Engine (Primary + Optional Alternative) [x] COMPLETE
 
 **Goal:** Enable Gemini to return 1 Primary Offer plus at most 1 bounded `AlternativeOffer` (e.g. finished project → Pause primary + Lite Downsell alternative), validated end-to-end without requiring any DB migration.
 
-### Part 1: Backend + `pytest` [ ]
+### Part 1: Backend + `pytest` [x]
 
-- [ ] **Step 4A.1.1 — Multi-Offer Schemas:** Add `AlternativeOffer` (`intent`, `suggested_action`) and `alternative_offer: AlternativeOffer | None = None` on `IntentClassification` (`schemas/session.py`), and add optional `selected_intent: ChurnIntent | None = None` on `ResolveRequest`.
-- [ ] **Step 4A.1.2 — Gemini Prompt, Schema & Dual-Slot Sanitization:** Update `services/gemini.py` system prompt (finished-project Pause-first hierarchy, bounded choice rule, copy alignment rule, banned-jargon rule) and `GEMINI_RESPONSE_SCHEMA` with nullable `alternative_offer`. Apply `Tenant` truth overrides (`Decimal` → `float`), `lite_price_id` fallback, `trial_extension_days` clamping, and `days_inactive > 14` discount rules to both primary and `alternative_offer`, dropping `alternative_offer` under all 4 conflict/dedup/cancel rules.
-- [ ] **Step 4A.1.3 — `/resolve` Anti-Tampering & Sanitized `gemini_raw` Persistence:** Persist post-override sanitized `classification` (including `alternative_offer`) in `session_messages.gemini_raw`; validate `selected_intent` on `/resolve` against stored offers (returning `400 Bad Request` on tampered intents without calling Stripe), execute the selected offer's Stripe mutation, update `session.intent = chosen_intent`, and preserve `409 Conflict` without fallback cancel.
-- [ ] **Step 4A.1.4 — Backend `pytest` Gate:** Extend `tests/test_phase4a_offers.py` covering dual-slot sanitization, 4 drop rules, `selected_intent` routing for `alternative_offer`, HTTP `400` anti-tampering rejection, and `409` preservation.
+- [x] **Step 4A.1.1 — Multi-Offer Schemas:** Add `AlternativeOffer` (`intent`, `suggested_action`) and `alternative_offer: AlternativeOffer | None = None` on `IntentClassification` (`schemas/session.py`), and add optional `selected_intent: ChurnIntent | None = None` on `ResolveRequest`.
+- [x] **Step 4A.1.2 — Gemini Prompt, Schema & Dual-Slot Sanitization:** Update `services/gemini.py` system prompt (finished-project Pause-first hierarchy, bounded choice rule, copy alignment rule, banned-jargon rule) and `GEMINI_RESPONSE_SCHEMA` with nullable `alternative_offer`. Apply `Tenant` truth overrides (`Decimal` → `float`), `lite_price_id` fallback, `trial_extension_days` clamping, and `days_inactive > 14` discount rules to both primary and `alternative_offer`, dropping `alternative_offer` under all 4 conflict/dedup/cancel rules.
+- [x] **Step 4A.1.3 — `/resolve` Anti-Tampering & Sanitized `gemini_raw` Persistence:** Persist post-override sanitized `classification` (including `alternative_offer`) in `session_messages.gemini_raw`; validate `selected_intent` on `/resolve` against stored offers (returning `400 Bad Request` on tampered intents without calling Stripe), execute the selected offer's Stripe mutation, update `session.intent = chosen_intent`, and preserve `409 Conflict` without fallback cancel.
+- [x] **Step 4A.1.4 — Backend `pytest` Gate:** Extend `tests/test_phase4a_offers.py` covering dual-slot sanitization, 4 drop rules, `selected_intent` routing for `alternative_offer`, HTTP `400` anti-tampering rejection, and `409` preservation.
 
-### Part 2: Frontend Sync [ ]
+### Part 2: Frontend Sync [x]
 
-- [ ] **Step 4A.1.5 — Frontend Types & Client Sync:** Add `AlternativeOffer` and `alternative_offer` to `frontend/src/types/api.ts`, add `selected_intent` to `ResolveRequest`, and verify `api-client.ts` passes `selected_intent` cleanly.
-- [ ] **Step 4A.1.6 — Bounded Offer Stack UI (`OfferCard.tsx` & `ChurnModal.tsx`):** Render 1 Primary offer card + compact optional Alternative offer card with per-button loading spinner (`pendingIntent`) and ONE shared `"No thanks, cancel subscription"` action; support `409` `"Back"` recovery returning to the offer stack so the subscriber can accept the alternative offer.
-- [ ] **Step 4A.1.7 — Host Simulator Preset Cleanup (`public/test-host.html`):** Ensure all presets cleanly reset sticky `customContext` and `subscriptionStatus` when switching scenarios.
-- [ ] **Step 4A.1.8 — Frontend Gate:** Run `pnpm lint` and `pnpm build` (rebuilding `churn-rescue.min.js` < 15 KB gzipped) with 0 errors and 0 warnings.
+- [x] **Step 4A.1.5 — Frontend Types & Client Sync:** Add `AlternativeOffer` and `alternative_offer` to `frontend/src/types/api.ts`, add `selected_intent` to `ResolveRequest`, and verify `api-client.ts` passes `selected_intent` cleanly.
+- [x] **Step 4A.1.6 — Bounded Offer Stack UI (`OfferCard.tsx` & `ChurnModal.tsx`):** Render 1 Primary offer card + compact optional Alternative offer card with per-button loading spinner (`loadingAction`) and ONE shared `"No thanks, cancel subscription"` action; support `409` `"Back"` recovery returning to the offer stack so the subscriber can accept the alternative offer.
+- [x] **Step 4A.1.7 — Host Simulator Preset Cleanup (`public/test-host.html`):** Ensure all presets cleanly reset sticky `customContext` and `subscriptionStatus` when switching scenarios.
+- [x] **Step 4A.1.8 — Frontend Gate:** Run `pnpm lint` and `pnpm build` (rebuilding `churn-rescue.min.js` < 15 KB gzipped) with 0 errors and 0 warnings.
 
 ---
 

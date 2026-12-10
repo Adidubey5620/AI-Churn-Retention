@@ -22,12 +22,12 @@ import {
   startSession,
 } from "@/lib/api-client";
 import type {
+  ChurnIntent,
   ChurnRescueTelemetry,
   EmbedCloseReason,
   IntentClassification,
   ResolveOutcome,
   ResolveResponse,
-  UserDecision,
 } from "@/types/api";
 import { OfferCard } from "./OfferCard";
 
@@ -148,17 +148,17 @@ export function ChurnModal({
   const [isSending, setIsSending] = useState<boolean>(false);
   const [classification, setClassification] =
     useState<IntentClassification | null>(null);
-  const [isResolving, setIsResolving] = useState<boolean>(false);
-  const [pendingDecision, setPendingDecision] = useState<UserDecision | null>(
-    null
-  );
+  const [loadingAction, setLoadingAction] = useState<
+    ChurnIntent | "DECLINE" | null
+  >(null);
   const [resolution, setResolution] = useState<ResolveResponse | null>(null);
   const [countdown, setCountdown] = useState<number>(AUTO_CLOSE_SECONDS);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [retryTarget, setRetryTarget] = useState<
     | { kind: "start" }
     | { kind: "message"; text: string }
-    | { kind: "resolve"; decision: UserDecision }
+    | { kind: "resolve_accept"; selectedIntent: ChurnIntent }
+    | { kind: "resolve_decline" }
     | { kind: "back_to_offer" }
     | null
   >(null);
@@ -411,22 +411,29 @@ export function ChurnModal({
     [isSending, resetInactivityTimer, sessionId, telemetry.apiKey]
   );
 
-  const handleDecision = useCallback(
-    async (decision: UserDecision) => {
-      if (!sessionId || isResolving) {
+  const executeResolve = useCallback(
+    async (
+      action: ChurnIntent | "DECLINE",
+      selectedIntent?: ChurnIntent
+    ) => {
+      if (!sessionId || loadingAction !== null) {
         return;
       }
 
-      setIsResolving(true);
-      setPendingDecision(decision);
+      setLoadingAction(action);
       setErrorMessage(null);
       setRetryTarget(null);
       resetInactivityTimer();
 
       try {
-        const res = await resolveSession(telemetry.apiKey, sessionId, {
-          user_decision: decision,
-        });
+        const payload =
+          action === "DECLINE"
+            ? { user_decision: "DECLINE" as const }
+            : {
+                user_decision: "ACCEPT" as const,
+                selected_intent: selectedIntent ?? action,
+              };
+        const res = await resolveSession(telemetry.apiKey, sessionId, payload);
         setResolution(res);
         setCountdown(getAutoCloseSeconds(res));
         setPhase("CONFIRMED");
@@ -445,16 +452,36 @@ export function ChurnModal({
               ? err.detail
               : "We could not complete your billing update. Please retry.";
           setErrorMessage(msg);
-          setRetryTarget({ kind: "resolve", decision });
+          setRetryTarget(
+            action === "DECLINE"
+              ? { kind: "resolve_decline" }
+              : { kind: "resolve_accept", selectedIntent: selectedIntent ?? action }
+          );
           setPhase("ERROR");
         }
       } finally {
-        setIsResolving(false);
-        setPendingDecision(null);
+        setLoadingAction(null);
       }
     },
-    [classification, isResolving, resetInactivityTimer, sessionId, telemetry.apiKey]
+    [
+      classification,
+      loadingAction,
+      resetInactivityTimer,
+      sessionId,
+      telemetry.apiKey,
+    ]
   );
+
+  const handleAccept = useCallback(
+    (selectedIntent: ChurnIntent) => {
+      void executeResolve(selectedIntent, selectedIntent);
+    },
+    [executeResolve]
+  );
+
+  const handleDecline = useCallback(() => {
+    void executeResolve("DECLINE");
+  }, [executeResolve]);
 
   const handleRetry = useCallback(() => {
     if (!retryTarget) {
@@ -469,9 +496,16 @@ export function ChurnModal({
         setPhase("CHATTING");
         void submitUserText(retryTarget.text, false);
         break;
-      case "resolve":
+      case "resolve_accept":
         setPhase("OFFER");
-        void handleDecision(retryTarget.decision);
+        void executeResolve(
+          retryTarget.selectedIntent,
+          retryTarget.selectedIntent
+        );
+        break;
+      case "resolve_decline":
+        setPhase("OFFER");
+        void executeResolve("DECLINE");
         break;
       case "back_to_offer":
         setErrorMessage(null);
@@ -479,7 +513,7 @@ export function ChurnModal({
         setPhase("OFFER");
         break;
     }
-  }, [beginSession, handleDecision, retryTarget, submitUserText]);
+  }, [beginSession, executeResolve, retryTarget, submitUserText]);
 
   const handleKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
     if (e.key === "Enter" && !e.shiftKey) {
@@ -490,7 +524,7 @@ export function ChurnModal({
 
   const showComposer = phase === "CHATTING" || phase === "STARTING";
   const composerDisabled =
-    phase !== "CHATTING" || isSending || isResolving || !sessionId;
+    phase !== "CHATTING" || isSending || loadingAction !== null || !sessionId;
   const showTurnOneChips =
     phase === "CHATTING" &&
     exchangeCount === 0 &&
@@ -639,9 +673,9 @@ export function ChurnModal({
               <div className="pt-1">
                 <OfferCard
                   classification={classification}
-                  isResolving={isResolving}
-                  pendingDecision={pendingDecision}
-                  onDecision={(decision) => void handleDecision(decision)}
+                  loadingAction={loadingAction}
+                  onAccept={handleAccept}
+                  onDecline={handleDecline}
                 />
               </div>
             )}

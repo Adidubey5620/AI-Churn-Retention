@@ -166,11 +166,27 @@
         var modalOriginInput = document.getElementById("sim-modal-origin");
         var statusBanner = document.getElementById("host-status-banner");
 
-        var defaultContext = {
-          seats: "8",
-          company_name: "Acme Analytics"
-        };
-        var activeCustomContext = defaultContext;
+        function getDefaultContext() {
+          return {
+            seats: "8",
+            company_name: "Acme Analytics"
+          };
+        }
+        var activeCustomContext = getDefaultContext();
+
+        function setActivePresetButton(activeId) {
+          ["preset-active", "preset-inactive", "preset-downsell", "preset-trial"].forEach(function (id) {
+            var btn = document.getElementById(id);
+            if (!btn) return;
+            if (id === activeId) {
+              btn.classList.remove("btn-outline-dark");
+              btn.classList.add("btn-dark");
+            } else {
+              btn.classList.remove("btn-dark");
+              btn.classList.add("btn-outline-dark");
+            }
+          });
+        }
 
         function isoDaysAgo(days) {
           var d = new Date();
@@ -213,14 +229,16 @@
         document.getElementById("preset-active").addEventListener("click", function () {
           lastActiveInput.value = isoDaysAgo(0);
           subStatusSelect.value = "active";
-          activeCustomContext = defaultContext;
+          activeCustomContext = getDefaultContext();
+          setActivePresetButton("preset-active");
           syncConfig();
         });
 
         document.getElementById("preset-inactive").addEventListener("click", function () {
           lastActiveInput.value = isoDaysAgo(21);
           subStatusSelect.value = "active";
-          activeCustomContext = defaultContext;
+          activeCustomContext = getDefaultContext();
+          setActivePresetButton("preset-inactive");
           syncConfig();
         });
 
@@ -230,15 +248,19 @@
           activeCustomContext = {
             usage_note: "Using 18% of monthly token quota (1.8k / 10k tokens)"
           };
+          setActivePresetButton("preset-downsell");
           syncConfig();
         });
 
         document.getElementById("preset-trial").addEventListener("click", function () {
           lastActiveInput.value = isoDaysAgo(5);
           subStatusSelect.value = "trialing";
-          activeCustomContext = defaultContext;
+          activeCustomContext = getDefaultContext();
+          setActivePresetButton("preset-trial");
           syncConfig();
         });
+
+        setActivePresetButton("preset-inactive");
 
         customerInput.addEventListener("input", syncConfig);
         subStatusSelect.addEventListener("change", syncConfig);

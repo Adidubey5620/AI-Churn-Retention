@@ -55,6 +55,7 @@ export interface UserMessageRequest {
 
 export interface ResolveRequest {
   user_decision: UserDecision;
+  selected_intent?: ChurnIntent;
 }
 
 // ---------------------------------------------------------------------------
@@ -89,11 +90,19 @@ export const SuggestedActionSchema = z.object({
 
 export type SuggestedAction = z.infer<typeof SuggestedActionSchema>;
 
+export const AlternativeOfferSchema = z.object({
+  intent: ChurnIntentSchema,
+  suggested_action: SuggestedActionSchema,
+});
+
+export type AlternativeOffer = z.infer<typeof AlternativeOfferSchema>;
+
 export const IntentClassificationSchema = z.object({
   intent: ChurnIntentSchema,
   confidence: z.number().min(0).max(1),
   churn_reason_summary: z.string(),
   suggested_action: SuggestedActionSchema,
+  alternative_offer: AlternativeOfferSchema.nullable().optional(),
 });
 
 export type IntentClassification = z.infer<typeof IntentClassificationSchema>;
