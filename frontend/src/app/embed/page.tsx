@@ -2,7 +2,6 @@
 
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import { ChurnModal } from "@/components/ChurnModal";
-import { expireSession } from "@/lib/api-client";
 import {
   ChurnRescueTelemetry,
   EmbedCloseReason,
@@ -22,9 +21,14 @@ function getSafeInitialParentOrigin(): string {
   return "*";
 }
 
+interface InitRunState {
+  key: number;
+  telemetry: ChurnRescueTelemetry;
+}
+
 export default function EmbedPage() {
-  const [telemetry, setTelemetry] = useState<ChurnRescueTelemetry | null>(null);
-  const telemetryRef = useRef<ChurnRescueTelemetry | null>(null);
+  const [initRun, setInitRun] = useState<InitRunState | null>(null);
+  const [parentDismissCount, setParentDismissCount] = useState<number>(0);
   const parentOriginRef = useRef<string>("*");
   const activeSessionIdRef = useRef<string | null>(null);
 
@@ -47,20 +51,20 @@ export default function EmbedPage() {
 
       if (parsed.data.type === "CHURN_RESCUE_INIT") {
         const origin = event.origin || "*";
+        const nextTelemetry = parsed.data.payload;
         parentOriginRef.current = origin;
-        telemetryRef.current = parsed.data.payload;
-        setTelemetry(parsed.data.payload);
+        activeSessionIdRef.current = null;
+        setParentDismissCount(0);
+        setInitRun((prev) => ({
+          key: (prev?.key ?? 0) + 1,
+          telemetry: nextTelemetry,
+        }));
         return;
       }
 
       if (parsed.data.type === "CHURN_RESCUE_PARENT_DISMISS") {
         const sid = activeSessionIdRef.current;
-        const currentTelemetry = telemetryRef.current;
-        if (sid && currentTelemetry) {
-          void expireSession(currentTelemetry.apiKey, sid).catch(() => {
-            // Best-effort cleanup
-          });
-        }
+        setParentDismissCount((prev) => prev + 1);
         postToParent(
           {
             type: "CHURN_RESCUE_CLOSE",
@@ -99,20 +103,25 @@ export default function EmbedPage() {
     [postToParent]
   );
 
+  const handleSessionChange = useCallback((sid: string | null) => {
+    activeSessionIdRef.current = sid;
+  }, []);
+
   return (
     <main className="h-dvh w-screen overflow-hidden bg-transparent flex items-center justify-center">
-      {telemetry ? (
+      {initRun ? (
         <ChurnModal
-          telemetry={telemetry}
+          key={initRun.key}
+          telemetry={initRun.telemetry}
+          parentDismissCount={parentDismissCount}
           onRequestClose={handleRequestClose}
-          onSessionChange={(sid) => {
-            activeSessionIdRef.current = sid;
-          }}
+          onSessionChange={handleSessionChange}
         />
       ) : (
-        <div className="flex items-center justify-center w-full h-full max-w-[520px] max-h-[720px] rounded-xl border border-zinc-800 bg-[#0a0a0a] p-6 text-center text-xs text-zinc-400">
-          Connecting...
-        </div>
+        <div
+          aria-hidden="true"
+          className="w-full h-full max-w-[520px] max-h-[720px] rounded-xl border border-zinc-800 bg-[#0a0a0a]"
+        />
       )}
     </main>
   );

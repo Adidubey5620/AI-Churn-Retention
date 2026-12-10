@@ -6,7 +6,6 @@ import {
   CheckCircle2,
   Clock,
   ExternalLink,
-  Loader2,
   Send,
   X,
 } from "lucide-react";
@@ -21,6 +20,7 @@ import {
   sendMessage,
   startSession,
 } from "@/lib/api-client";
+import { buildOpeningMessage } from "@/lib/opening-message";
 import type {
   ChurnIntent,
   ChurnRescueTelemetry,
@@ -33,6 +33,7 @@ import { OfferCard } from "./OfferCard";
 
 export interface ChurnModalProps {
   telemetry: ChurnRescueTelemetry;
+  parentDismissCount?: number;
   onRequestClose: (
     reason: EmbedCloseReason,
     outcome?: ResolveOutcome,
@@ -47,13 +48,7 @@ interface ChatMessage {
   content: string;
 }
 
-type ModalPhase =
-  | "STARTING"
-  | "CHATTING"
-  | "OFFER"
-  | "CONFIRMED"
-  | "EXPIRED"
-  | "ERROR";
+type ModalPhase = "CHATTING" | "OFFER" | "CONFIRMED" | "EXPIRED" | "ERROR";
 
 const MAX_CHAR_LIMIT = 2000;
 const CHAR_COUNTER_THRESHOLD = 1500;
@@ -136,12 +131,19 @@ function getAutoCloseSeconds(res: ResolveResponse): number {
 
 export function ChurnModal({
   telemetry,
+  parentDismissCount = 0,
   onRequestClose,
   onSessionChange,
 }: ChurnModalProps) {
-  const [phase, setPhase] = useState<ModalPhase>("STARTING");
+  const [phase, setPhase] = useState<ModalPhase>("CHATTING");
   const [sessionId, setSessionId] = useState<string | null>(null);
-  const [messages, setMessages] = useState<ChatMessage[]>([]);
+  const [messages, setMessages] = useState<ChatMessage[]>(() => [
+    {
+      id: "ai-turn1-1",
+      role: "assistant",
+      content: buildOpeningMessage(telemetry),
+    },
+  ]);
   const [exchangeCount, setExchangeCount] = useState<number>(0);
   const [chipsVisible, setChipsVisible] = useState<boolean>(true);
   const [inputValue, setInputValue] = useState<string>("");
@@ -166,6 +168,11 @@ export function ChurnModal({
   const bottomAnchorRef = useRef<HTMLDivElement | null>(null);
   const expiryTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const hasClosedRef = useRef<boolean>(false);
+  const runIdRef = useRef<number>(1);
+  const startPromiseRef = useRef<Promise<string | null> | null>(null);
+  const dismissedRunsRef = useRef<Set<number>>(new Set());
+  const completedRunsRef = useRef<Set<number>>(new Set());
+  const handledParentDismissRef = useRef<number>(0);
 
   const planBadge = formatPlanBadge(telemetry.tier, telemetry.monthlySpendUsd);
 
@@ -198,77 +205,92 @@ export function ChurnModal({
     };
   }, [telemetry]);
 
-  const beginSession = useCallback(async () => {
-    setPhase("STARTING");
+  const launchBackgroundStart = useCallback(
+    (runId: number, isCancelled?: () => boolean): Promise<string | null> => {
+      const promise = (async (): Promise<string | null> => {
+        try {
+          const data = await startSession(telemetry.apiKey, startPayload());
+          const wasDismissed = dismissedRunsRef.current.has(runId);
+          const isStale = runId !== runIdRef.current;
+
+          if (wasDismissed || isStale) {
+            if (!completedRunsRef.current.has(runId)) {
+              void expireSession(telemetry.apiKey, data.session_id).catch(
+                () => {
+                  // Best-effort cleanup for early-dismissed / superseded sessions
+                }
+              );
+            }
+            return null;
+          }
+
+          if (isCancelled?.()) {
+            return null;
+          }
+
+          setSessionId(data.session_id);
+          onSessionChange?.(data.session_id);
+          setExchangeCount(data.exchange_count);
+          return data.session_id;
+        } catch (err: unknown) {
+          if (
+            isCancelled?.() ||
+            runId !== runIdRef.current ||
+            dismissedRunsRef.current.has(runId)
+          ) {
+            return null;
+          }
+          setSessionId(null);
+          onSessionChange?.(null);
+          const msg =
+            err instanceof ApiError
+              ? err.detail
+              : "Unable to start your cancellation session. Please try again.";
+          setErrorMessage(msg);
+          setRetryTarget({ kind: "start" });
+          setPhase("ERROR");
+          return null;
+        }
+      })();
+
+      startPromiseRef.current = promise;
+      return promise;
+    },
+    [onSessionChange, startPayload, telemetry.apiKey]
+  );
+
+  const beginSession = useCallback(() => {
+    const nextRunId = ++runIdRef.current;
+    hasClosedRef.current = false;
+    onSessionChange?.(null);
+    setSessionId(null);
     setErrorMessage(null);
     setRetryTarget(null);
     setClassification(null);
+    setLoadingAction(null);
+    setIsSending(false);
     setResolution(null);
+    setCountdown(AUTO_CLOSE_SECONDS);
     setExchangeCount(0);
     setChipsVisible(true);
     setInputValue("");
-    setMessages([]);
-    hasClosedRef.current = false;
-
-    try {
-      const data = await startSession(telemetry.apiKey, startPayload());
-      setSessionId(data.session_id);
-      onSessionChange?.(data.session_id);
-      setExchangeCount(data.exchange_count);
-      setMessages([
-        {
-          id: `ai-start-${data.session_id}`,
-          role: "assistant",
-          content: data.ai_message,
-        },
-      ]);
-      setPhase("CHATTING");
-      resetInactivityTimer();
-    } catch (err: unknown) {
-      const msg =
-        err instanceof ApiError
-          ? err.detail
-          : "Unable to start your cancellation session. Please try again.";
-      setErrorMessage(msg);
-      setRetryTarget({ kind: "start" });
-      setPhase("ERROR");
-    }
-  }, [onSessionChange, resetInactivityTimer, startPayload, telemetry.apiKey]);
+    setMessages([
+      {
+        id: `ai-turn1-${nextRunId}`,
+        role: "assistant",
+        content: buildOpeningMessage(telemetry),
+      },
+    ]);
+    setPhase("CHATTING");
+    resetInactivityTimer();
+    void launchBackgroundStart(nextRunId);
+  }, [launchBackgroundStart, onSessionChange, resetInactivityTimer, telemetry]);
 
   useEffect(() => {
     let cancelled = false;
-
-    void (async () => {
-      try {
-        const data = await startSession(telemetry.apiKey, startPayload());
-        if (cancelled) {
-          return;
-        }
-        setSessionId(data.session_id);
-        onSessionChange?.(data.session_id);
-        setExchangeCount(data.exchange_count);
-        setMessages([
-          {
-            id: `ai-start-${data.session_id}`,
-            role: "assistant",
-            content: data.ai_message,
-          },
-        ]);
-        setPhase("CHATTING");
-        resetInactivityTimer();
-      } catch (err: unknown) {
-        if (cancelled) {
-          return;
-        }
-        const msg =
-          err instanceof ApiError
-            ? err.detail
-            : "Unable to start your cancellation session. Please try again.";
-        setErrorMessage(msg);
-        setRetryTarget({ kind: "start" });
-        setPhase("ERROR");
-      }
-    })();
+    const initialRunId = runIdRef.current;
+    resetInactivityTimer();
+    void launchBackgroundStart(initialRunId, () => cancelled);
 
     return () => {
       cancelled = true;
@@ -276,7 +298,7 @@ export function ChurnModal({
         clearTimeout(expiryTimerRef.current);
       }
     };
-  }, [onSessionChange, resetInactivityTimer, startPayload, telemetry.apiKey]);
+  }, [launchBackgroundStart, resetInactivityTimer]);
 
   useEffect(() => {
     bottomAnchorRef.current?.scrollIntoView({ behavior: "smooth" });
@@ -315,20 +337,35 @@ export function ChurnModal({
     };
   }, [onRequestClose, phase, resolution]);
 
-  const handleCloseClick = useCallback(() => {
+  const markDismissedAndExpire = useCallback(() => {
     if (hasClosedRef.current) {
       return;
     }
     hasClosedRef.current = true;
+    const activeRunId = runIdRef.current;
 
-    if (
-      sessionId &&
-      (phase === "CHATTING" || phase === "OFFER" || phase === "ERROR")
-    ) {
-      void expireSession(telemetry.apiKey, sessionId).catch(() => {
-        // Best-effort cleanup on user dismissal
-      });
+    if (phase !== "CONFIRMED" && phase !== "EXPIRED") {
+      dismissedRunsRef.current.add(activeRunId);
+      if (sessionId) {
+        void expireSession(telemetry.apiKey, sessionId).catch(() => {
+          // Best-effort cleanup on user dismissal
+        });
+      }
     }
+  }, [phase, sessionId, telemetry.apiKey]);
+
+  useEffect(() => {
+    if (parentDismissCount > handledParentDismissRef.current) {
+      handledParentDismissRef.current = parentDismissCount;
+      markDismissedAndExpire();
+    }
+  }, [markDismissedAndExpire, parentDismissCount]);
+
+  const handleCloseClick = useCallback(() => {
+    if (hasClosedRef.current) {
+      return;
+    }
+    markDismissedAndExpire();
 
     if (phase === "CONFIRMED" && resolution) {
       onRequestClose("completed", resolution.outcome, resolution.session_id);
@@ -341,15 +378,22 @@ export function ChurnModal({
     }
 
     onRequestClose("user_dismissed", undefined, sessionId ?? undefined);
-  }, [onRequestClose, phase, resolution, sessionId, telemetry.apiKey]);
+  }, [
+    markDismissedAndExpire,
+    onRequestClose,
+    phase,
+    resolution,
+    sessionId,
+  ]);
 
   const submitUserText = useCallback(
     async (rawText: string, appendUserBubble = true) => {
       const trimmed = rawText.trim().slice(0, MAX_CHAR_LIMIT);
-      if (!trimmed || !sessionId || isSending) {
+      if (!trimmed || isSending) {
         return;
       }
 
+      const activeRunId = runIdRef.current;
       setChipsVisible(false);
       setErrorMessage(null);
       setRetryTarget(null);
@@ -370,9 +414,33 @@ export function ChurnModal({
       resetInactivityTimer();
 
       try {
-        const res = await sendMessage(telemetry.apiKey, sessionId, {
+        let activeSessionId = sessionId;
+        if (!activeSessionId && startPromiseRef.current) {
+          activeSessionId = await startPromiseRef.current;
+        }
+
+        if (
+          activeRunId !== runIdRef.current ||
+          dismissedRunsRef.current.has(activeRunId)
+        ) {
+          return;
+        }
+
+        if (!activeSessionId) {
+          // /start failed (e.g. 403 or network error); ERROR phase is already active
+          return;
+        }
+
+        const res = await sendMessage(telemetry.apiKey, activeSessionId, {
           user_message: trimmed,
         });
+
+        if (
+          activeRunId !== runIdRef.current ||
+          dismissedRunsRef.current.has(activeRunId)
+        ) {
+          return;
+        }
 
         setExchangeCount(res.exchange_count);
         setMessages((prev) => [
@@ -393,6 +461,12 @@ export function ChurnModal({
           setPhase("CHATTING");
         }
       } catch (err: unknown) {
+        if (
+          activeRunId !== runIdRef.current ||
+          dismissedRunsRef.current.has(activeRunId)
+        ) {
+          return;
+        }
         if (err instanceof ApiError && err.isExpired) {
           setPhase("EXPIRED");
         } else {
@@ -405,7 +479,9 @@ export function ChurnModal({
           setPhase("ERROR");
         }
       } finally {
-        setIsSending(false);
+        if (activeRunId === runIdRef.current) {
+          setIsSending(false);
+        }
       }
     },
     [isSending, resetInactivityTimer, sessionId, telemetry.apiKey]
@@ -416,7 +492,16 @@ export function ChurnModal({
       action: ChurnIntent | "DECLINE",
       selectedIntent?: ChurnIntent
     ) => {
-      if (!sessionId || loadingAction !== null) {
+      if (loadingAction !== null) {
+        return;
+      }
+
+      const activeRunId = runIdRef.current;
+      let activeSessionId = sessionId;
+      if (!activeSessionId && startPromiseRef.current) {
+        activeSessionId = await startPromiseRef.current;
+      }
+      if (!activeSessionId || activeRunId !== runIdRef.current) {
         return;
       }
 
@@ -433,11 +518,22 @@ export function ChurnModal({
                 user_decision: "ACCEPT" as const,
                 selected_intent: selectedIntent ?? action,
               };
-        const res = await resolveSession(telemetry.apiKey, sessionId, payload);
+        const res = await resolveSession(
+          telemetry.apiKey,
+          activeSessionId,
+          payload
+        );
+        if (activeRunId !== runIdRef.current) {
+          return;
+        }
+        completedRunsRef.current.add(activeRunId);
         setResolution(res);
         setCountdown(getAutoCloseSeconds(res));
         setPhase("CONFIRMED");
       } catch (err: unknown) {
+        if (activeRunId !== runIdRef.current) {
+          return;
+        }
         if (err instanceof ApiError && err.isExpired) {
           setPhase("EXPIRED");
         } else if (err instanceof ApiError && err.isConflict) {
@@ -455,12 +551,17 @@ export function ChurnModal({
           setRetryTarget(
             action === "DECLINE"
               ? { kind: "resolve_decline" }
-              : { kind: "resolve_accept", selectedIntent: selectedIntent ?? action }
+              : {
+                  kind: "resolve_accept",
+                  selectedIntent: selectedIntent ?? action,
+                }
           );
           setPhase("ERROR");
         }
       } finally {
-        setLoadingAction(null);
+        if (activeRunId === runIdRef.current) {
+          setLoadingAction(null);
+        }
       }
     },
     [
@@ -485,12 +586,12 @@ export function ChurnModal({
 
   const handleRetry = useCallback(() => {
     if (!retryTarget) {
-      void beginSession();
+      beginSession();
       return;
     }
     switch (retryTarget.kind) {
       case "start":
-        void beginSession();
+        beginSession();
         break;
       case "message":
         setPhase("CHATTING");
@@ -522,9 +623,9 @@ export function ChurnModal({
     }
   };
 
-  const showComposer = phase === "CHATTING" || phase === "STARTING";
+  const showComposer = phase === "CHATTING";
   const composerDisabled =
-    phase !== "CHATTING" || isSending || loadingAction !== null || !sessionId;
+    phase !== "CHATTING" || isSending || loadingAction !== null;
   const showTurnOneChips =
     phase === "CHATTING" &&
     exchangeCount === 0 &&
@@ -623,7 +724,7 @@ export function ChurnModal({
           </div>
           <Button
             type="button"
-            onClick={() => void beginSession()}
+            onClick={beginSession}
             className="bg-zinc-100 text-zinc-950 hover:bg-white h-9 px-5 text-xs font-medium"
           >
             Start Over
@@ -633,13 +734,6 @@ export function ChurnModal({
         <>
           {/* Transcript Scroll Container */}
           <div className="flex-1 min-h-0 overflow-y-auto px-4 py-4 space-y-3">
-            {phase === "STARTING" && (
-              <div className="flex items-center gap-2 rounded-lg border border-zinc-800 bg-zinc-900 px-3.5 py-2.5 text-xs text-zinc-400 w-fit">
-                <Loader2 className="h-3.5 w-3.5 animate-spin text-zinc-400" />
-                <span>Starting conversation...</span>
-              </div>
-            )}
-
             {messages.map((msg) =>
               msg.role === "assistant" ? (
                 <div key={msg.id} className="flex justify-start">
