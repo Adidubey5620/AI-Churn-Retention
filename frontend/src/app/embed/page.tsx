@@ -100,7 +100,7 @@ export default function EmbedPage() {
   );
 
   return (
-    <main className="min-h-screen w-full bg-transparent flex items-center justify-center p-3 sm:p-4">
+    <main className="h-dvh w-screen overflow-hidden bg-transparent flex items-center justify-center">
       {telemetry ? (
         <ChurnModal
           telemetry={telemetry}
@@ -110,7 +110,7 @@ export default function EmbedPage() {
           }}
         />
       ) : (
-        <div className="w-full max-w-[460px] rounded-xl border border-zinc-800 bg-[#0a0a0a] p-6 text-center text-xs text-zinc-400">
+        <div className="flex items-center justify-center w-full h-full max-w-[520px] max-h-[720px] rounded-xl border border-zinc-800 bg-[#0a0a0a] p-6 text-center text-xs text-zinc-400">
           Connecting...
         </div>
       )}

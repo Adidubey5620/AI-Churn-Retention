@@ -12,8 +12,6 @@ import {
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import { ScrollArea } from "@/components/ui/scroll-area";
-import { Separator } from "@/components/ui/separator";
 import { Textarea } from "@/components/ui/textarea";
 import {
   ApiError,
@@ -441,6 +439,7 @@ export function ChurnModal({
     }
   };
 
+  const showComposer = phase === "CHATTING" || phase === "STARTING";
   const composerDisabled =
     phase !== "CHATTING" || isSending || isResolving || !sessionId;
   const showTurnOneChips =
@@ -451,9 +450,9 @@ export function ChurnModal({
     messages.length > 0;
 
   return (
-    <div className="w-full max-w-[460px] min-w-0 rounded-xl border border-zinc-800 bg-[#0a0a0a] text-zinc-100 shadow-2xl overflow-hidden flex flex-col max-h-[min(640px,92vh)]">
+    <div className="flex flex-col w-full h-full max-w-[520px] max-h-[720px] min-w-0 overflow-hidden rounded-xl border border-zinc-800 bg-[#0a0a0a] text-zinc-100 shadow-2xl">
       {/* Header */}
-      <header className="flex items-center justify-between gap-3 px-4 py-3.5 bg-[#0a0a0a] shrink-0">
+      <header className="shrink-0 border-b border-zinc-800 px-4 py-3 flex items-center justify-between gap-3 bg-[#0a0a0a]">
         <div className="flex items-center gap-2.5 min-w-0 flex-wrap">
           <h2 className="text-sm font-semibold tracking-tight text-zinc-100">
             Before you go
@@ -461,7 +460,7 @@ export function ChurnModal({
           {planBadge && (
             <Badge
               variant="secondary"
-              className="bg-zinc-900 border border-zinc-800 text-zinc-300 font-normal text-[11px] truncate max-w-[210px]"
+              className="bg-zinc-900 border border-zinc-800 text-zinc-300 font-normal text-[11px] truncate max-w-[230px]"
             >
               {planBadge}
             </Badge>
@@ -479,11 +478,9 @@ export function ChurnModal({
         </Button>
       </header>
 
-      <Separator className="bg-zinc-800" />
-
       {/* Body */}
       {phase === "CONFIRMED" && resolution ? (
-        <div className="flex flex-col items-center justify-center text-center px-6 py-10 gap-4">
+        <div className="flex-1 min-h-0 overflow-y-auto flex flex-col items-center justify-center text-center px-6 py-10 gap-4">
           <div className="flex h-11 w-11 items-center justify-center rounded-full border border-emerald-500/30 bg-emerald-500/10">
             <CheckCircle2 className="h-5 w-5 text-emerald-500" />
           </div>
@@ -509,7 +506,7 @@ export function ChurnModal({
           </div>
         </div>
       ) : phase === "EXPIRED" ? (
-        <div className="flex flex-col items-center justify-center text-center px-6 py-10 gap-4">
+        <div className="flex-1 min-h-0 overflow-y-auto flex flex-col items-center justify-center text-center px-6 py-10 gap-4">
           <div className="flex h-11 w-11 items-center justify-center rounded-full border border-zinc-800 bg-zinc-900">
             <Clock className="h-5 w-5 text-zinc-400" />
           </div>
@@ -532,87 +529,85 @@ export function ChurnModal({
         </div>
       ) : (
         <>
-          {/* Transcript ScrollArea */}
-          <ScrollArea className="flex-1 min-h-[240px] max-h-[380px] px-4">
-            <div className="py-4 space-y-3">
-              {phase === "STARTING" && (
-                <div className="flex items-center gap-2 rounded-lg border border-zinc-800 bg-zinc-900 px-3.5 py-2.5 text-xs text-zinc-400 w-fit">
-                  <Loader2 className="h-3.5 w-3.5 animate-spin text-zinc-400" />
-                  <span>Starting conversation...</span>
-                </div>
-              )}
+          {/* Transcript Scroll Container */}
+          <div className="flex-1 min-h-0 overflow-y-auto px-4 py-4 space-y-3">
+            {phase === "STARTING" && (
+              <div className="flex items-center gap-2 rounded-lg border border-zinc-800 bg-zinc-900 px-3.5 py-2.5 text-xs text-zinc-400 w-fit">
+                <Loader2 className="h-3.5 w-3.5 animate-spin text-zinc-400" />
+                <span>Starting conversation...</span>
+              </div>
+            )}
 
-              {messages.map((msg) =>
-                msg.role === "assistant" ? (
-                  <div key={msg.id} className="flex justify-start">
-                    <div className="max-w-[85%] rounded-xl rounded-tl-sm border border-zinc-800 bg-zinc-900 px-3.5 py-2.5 text-xs leading-relaxed text-zinc-100">
-                      {msg.content}
-                    </div>
-                  </div>
-                ) : (
-                  <div key={msg.id} className="flex justify-end">
-                    <div className="max-w-[85%] rounded-xl rounded-tr-sm bg-blue-600 px-3.5 py-2.5 text-xs leading-relaxed text-white">
-                      {msg.content}
-                    </div>
-                  </div>
-                )
-              )}
-
-              {isSending && (
-                <div className="flex justify-start">
-                  <div
-                    aria-label="Assistant is typing"
-                    className="flex items-center gap-1.5 rounded-xl rounded-tl-sm border border-zinc-800 bg-zinc-900 px-4 py-3"
-                  >
-                    <span className="h-1.5 w-1.5 rounded-full bg-zinc-400 animate-bounce [animation-delay:-0.3s]" />
-                    <span className="h-1.5 w-1.5 rounded-full bg-zinc-400 animate-bounce [animation-delay:-0.15s]" />
-                    <span className="h-1.5 w-1.5 rounded-full bg-zinc-400 animate-bounce" />
+            {messages.map((msg) =>
+              msg.role === "assistant" ? (
+                <div key={msg.id} className="flex justify-start">
+                  <div className="max-w-[85%] rounded-xl rounded-tl-sm border border-zinc-800 bg-zinc-900 px-3.5 py-2.5 text-xs leading-relaxed text-zinc-100">
+                    {msg.content}
                   </div>
                 </div>
-              )}
-
-              {phase === "OFFER" && classification && (
-                <div className="pt-1">
-                  <OfferCard
-                    classification={classification}
-                    isResolving={isResolving}
-                    pendingDecision={pendingDecision}
-                    onDecision={(decision) => void handleDecision(decision)}
-                  />
+              ) : (
+                <div key={msg.id} className="flex justify-end">
+                  <div className="max-w-[85%] rounded-xl rounded-tr-sm bg-blue-600 px-3.5 py-2.5 text-xs leading-relaxed text-white">
+                    {msg.content}
+                  </div>
                 </div>
-              )}
+              )
+            )}
 
-              {phase === "ERROR" && errorMessage && (
-                <Alert
-                  variant="destructive"
-                  className="border-red-900/60 bg-red-950/30 text-zinc-100"
+            {isSending && (
+              <div className="flex justify-start">
+                <div
+                  aria-label="Assistant is typing"
+                  className="flex items-center gap-1.5 rounded-xl rounded-tl-sm border border-zinc-800 bg-zinc-900 px-4 py-3"
                 >
-                  <AlertCircle className="h-4 w-4 text-red-400" />
-                  <AlertTitle className="text-xs font-medium text-red-200">
-                    Something went wrong
-                  </AlertTitle>
-                  <AlertDescription className="text-xs text-zinc-300 mt-1 space-y-2.5">
-                    <p>{errorMessage}</p>
-                    <Button
-                      type="button"
-                      size="sm"
-                      variant="outline"
-                      onClick={handleRetry}
-                      className="h-7 border-zinc-700 bg-zinc-900 text-zinc-100 hover:bg-zinc-800 text-xs"
-                    >
-                      Retry
-                    </Button>
-                  </AlertDescription>
-                </Alert>
-              )}
+                  <span className="h-1.5 w-1.5 rounded-full bg-zinc-400 animate-bounce [animation-delay:-0.3s]" />
+                  <span className="h-1.5 w-1.5 rounded-full bg-zinc-400 animate-bounce [animation-delay:-0.15s]" />
+                  <span className="h-1.5 w-1.5 rounded-full bg-zinc-400 animate-bounce" />
+                </div>
+              </div>
+            )}
 
-              <div ref={bottomAnchorRef} />
-            </div>
-          </ScrollArea>
+            {phase === "OFFER" && classification && (
+              <div className="pt-1">
+                <OfferCard
+                  classification={classification}
+                  isResolving={isResolving}
+                  pendingDecision={pendingDecision}
+                  onDecision={(decision) => void handleDecision(decision)}
+                />
+              </div>
+            )}
+
+            {phase === "ERROR" && errorMessage && (
+              <Alert
+                variant="destructive"
+                className="border-red-900/60 bg-red-950/30 text-zinc-100"
+              >
+                <AlertCircle className="h-4 w-4 text-red-400" />
+                <AlertTitle className="text-xs font-medium text-red-200">
+                  Something went wrong
+                </AlertTitle>
+                <AlertDescription className="text-xs text-zinc-300 mt-1 space-y-2.5">
+                  <p>{errorMessage}</p>
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="outline"
+                    onClick={handleRetry}
+                    className="h-7 border-zinc-700 bg-zinc-900 text-zinc-100 hover:bg-zinc-800 text-xs"
+                  >
+                    Retry
+                  </Button>
+                </AlertDescription>
+              </Alert>
+            )}
+
+            <div ref={bottomAnchorRef} />
+          </div>
 
           {/* Turn-1 Quick-Reply Chips */}
           {showTurnOneChips && (
-            <div className="px-4 pb-2.5 pt-1 flex flex-wrap gap-1.5 bg-[#0a0a0a]">
+            <div className="shrink-0 px-4 pb-2.5 pt-1 flex flex-wrap gap-1.5 bg-[#0a0a0a]">
               {TURN_ONE_CHIPS.map((chip) => (
                 <button
                   key={chip}
@@ -626,51 +621,47 @@ export function ChurnModal({
             </div>
           )}
 
-          <Separator className="bg-zinc-800" />
-
-          {/* Sticky Composer */}
-          <form
-            onSubmit={(e) => {
-              e.preventDefault();
-              void submitUserText(inputValue);
-            }}
-            className="p-3 bg-[#0a0a0a] shrink-0 space-y-1.5"
-          >
-            <div className="flex items-end gap-2">
-              <Textarea
-                value={inputValue}
-                onChange={(e) =>
-                  setInputValue(e.target.value.slice(0, MAX_CHAR_LIMIT))
-                }
-                onKeyDown={handleKeyDown}
-                disabled={composerDisabled}
-                maxLength={MAX_CHAR_LIMIT}
-                rows={2}
-                placeholder={
-                  phase === "OFFER"
-                    ? "Choose an option above to continue..."
-                    : "Share your reason in your own words..."
-                }
-                className="min-h-[44px] max-h-[110px] resize-none border-zinc-800 bg-zinc-900/80 text-xs text-zinc-100 placeholder:text-zinc-500 focus-visible:ring-zinc-700"
-              />
-              <Button
-                type="submit"
-                size="icon"
-                disabled={composerDisabled || inputValue.trim().length === 0}
-                aria-label="Send message"
-                className="h-10 w-10 shrink-0 bg-zinc-100 text-zinc-950 hover:bg-white disabled:opacity-40"
-              >
-                <Send className="h-4 w-4" />
-              </Button>
-            </div>
-            {inputValue.length > CHAR_COUNTER_THRESHOLD && (
-              <div className="flex justify-end">
-                <span className="text-[10px] text-zinc-500 tabular-nums">
-                  {inputValue.length}/{MAX_CHAR_LIMIT}
-                </span>
+          {/* Sticky Composer — hidden during OfferCard, Confirmation, Expired, and Error */}
+          {showComposer && (
+            <form
+              onSubmit={(e) => {
+                e.preventDefault();
+                void submitUserText(inputValue);
+              }}
+              className="shrink-0 border-t border-zinc-800 bg-[#0a0a0a] p-3 space-y-1.5"
+            >
+              <div className="flex items-end gap-2">
+                <Textarea
+                  value={inputValue}
+                  onChange={(e) =>
+                    setInputValue(e.target.value.slice(0, MAX_CHAR_LIMIT))
+                  }
+                  onKeyDown={handleKeyDown}
+                  disabled={composerDisabled}
+                  maxLength={MAX_CHAR_LIMIT}
+                  rows={2}
+                  placeholder="Share your reason in your own words..."
+                  className="min-h-[44px] max-h-[110px] resize-none border-zinc-800 bg-zinc-900/80 text-xs text-zinc-100 placeholder:text-zinc-500 focus-visible:ring-zinc-700"
+                />
+                <Button
+                  type="submit"
+                  size="icon"
+                  disabled={composerDisabled || inputValue.trim().length === 0}
+                  aria-label="Send message"
+                  className="h-10 w-10 shrink-0 bg-zinc-100 text-zinc-950 hover:bg-white disabled:opacity-40"
+                >
+                  <Send className="h-4 w-4" />
+                </Button>
               </div>
-            )}
-          </form>
+              {inputValue.length > CHAR_COUNTER_THRESHOLD && (
+                <div className="flex justify-end">
+                  <span className="text-[10px] text-zinc-500 tabular-nums">
+                    {inputValue.length}/{MAX_CHAR_LIMIT}
+                  </span>
+                </div>
+              )}
+            </form>
+          )}
         </>
       )}
     </div>
