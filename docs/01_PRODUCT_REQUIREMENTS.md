@@ -1,8 +1,8 @@
 # 01 — Product Requirements Document
 
 > **Product:** Churn-Rescue MVP
-> **Version:** 1.0 (V1 Scope Lock)
-> **Last Updated:** 2026-11-30
+> **Version:** 1.2 (Phase 4A Scope Expansion — 5 Intents)
+> **Last Updated:** 2026-12-10
 
 ---
 
@@ -115,6 +115,14 @@ Traditional SaaS cancellation flows use static radio buttons ("Too expensive", "
 │  │   Show "X% off for N months?" in modal           │                   │
 │  │   On accept → Stripe apply coupon to sub         │                   │
 │  │                                                  │                   │
+│  │ OFFER_DOWNSELL →                                 │                   │
+│  │   Show "Switch to Lite tier?" in modal           │                   │
+│  │   On accept → Stripe switch price (no proration) │                   │
+│  │                                                  │                   │
+│  │ OFFER_TRIAL_EXTENSION →                          │                   │
+│  │   Show "Extend trial + setup guide?" in modal    │                   │
+│  │   On accept → Stripe extend trial_end            │                   │
+│  │                                                  │                   │
 │  │ PROCESS_CANCEL →                                 │                   │
 │  │   Show "We're sorry to see you go" message       │                   │
 │  │   → Stripe cancel subscription at period end     │                   │
@@ -159,30 +167,52 @@ Traditional SaaS cancellation flows use static radio buttons ("Too expensive", "
 | ID     | Requirement                                                                                          |
 | ------ | ---------------------------------------------------------------------------------------------------  |
 | FR-3.1 | The opening message is dynamically generated based on telemetry (not a static template).             |
-| FR-3.2 | If `last_active_date` > 30 days ago → Gemini asks about onboarding/setup difficulty.                 |
+| FR-3.2 | If `last_active_date` > 14 days ago → Gemini asks about onboarding/setup difficulty.                 |
 | FR-3.3 | If `last_active_date` ≤ 7 days ago → Gemini asks about competitor switching or feature gaps.         |
 | FR-3.4 | User messages are capped at 2000 characters.                                                         |
 | FR-3.5 | Gemini must classify intent within 1-3 exchanges. No open-ended conversations.                       |
 
-### FR-4: Intent Classification
+### FR-4: Intent Classification & Offer-Routing Priority Hierarchy
 
 | ID     | Requirement                                                                                         |
 | ------ | --------------------------------------------------------------------------------------------------- |
 | FR-4.1 | Gemini outputs a strict JSON schema with `intent`, `confidence`, `churn_reason_summary`, and `suggested_action`. |
-| FR-4.2 | `intent` is one of: `OFFER_PAUSE`, `OFFER_DISCOUNT`, `PROCESS_CANCEL`.                              |
+| FR-4.2 | `intent` is one of: `OFFER_PAUSE`, `OFFER_DISCOUNT`, `OFFER_DOWNSELL`, `OFFER_TRIAL_EXTENSION`, `PROCESS_CANCEL`. |
 | FR-4.3 | `confidence` is a float 0.0–1.0. If < 0.6, Gemini must ask a follow-up instead of classifying.      |
-| FR-4.4 | Inactive users (> 30 days) must NEVER receive `OFFER_DISCOUNT` — only `OFFER_PAUSE` or `PROCESS_CANCEL`. |
+| FR-4.4 | Inactive users (> 14 days) must NEVER receive `OFFER_DISCOUNT` — route via the priority hierarchy below. |
+
+#### Offer-Routing Priority Hierarchy (Phase 4A)
+
+When multiple signals exist, classification MUST follow this strict priority order:
+
+1. **Explicit underutilization** (wasted tokens, unused seats, unused Pro tier) → **`OFFER_DOWNSELL`** (Secret Lite Tier Downsell; overrides passive inactivity telemetry whenever `tenant.lite_price_id` is configured).
+2. **Trialing status or setup/onboarding friction** → **`OFFER_TRIAL_EXTENSION`** (Free Time-Reset + Setup Trial Extension: `7–21` days + `tenant.onboarding_url`).
+3. **Temporary break / off-season / 21+ days inactive** without quota or onboarding complaint → **`OFFER_PAUSE`**.
+4. **Pure price objection** (active user) → **`OFFER_DISCOUNT`**.
+5. **Explicit refusal / shutdown** → **`PROCESS_CANCEL`**.
 
 ### FR-5: Stripe Execution
 
 | ID     | Requirement                                                                                         |
 | ------ | --------------------------------------------------------------------------------------------------- |
-| FR-5.1 | `OFFER_PAUSE` → Stripe `pause_collection` on the subscription (behavior: `void`).                   |
-| FR-5.2 | `OFFER_DISCOUNT` → Create/attach a Stripe Coupon (percent_off, duration: `once` or `repeating`).    |
-| FR-5.3 | `PROCESS_CANCEL` → Cancel subscription at `period_end` (not immediate).                             |
-| FR-5.4 | User must explicitly accept the offer in the modal before any Stripe mutation is executed.          |
-| FR-5.5 | If the user declines the offer → fall through to `PROCESS_CANCEL`.                                  |
-| FR-5.6 | All Stripe mutations are logged in the `ChurnSession` record with the Stripe event ID.              |
+| FR-5.1 | `OFFER_PAUSE` → Stripe `pause_collection` on the subscription (behavior: `void`, max 3 months).     |
+| FR-5.2 | `OFFER_DISCOUNT` → Create/attach a repeating Stripe Coupon (`5–30%` off, `1–3` months).             |
+| FR-5.3 | `OFFER_DOWNSELL` → Switch subscription price item to `tenant.lite_price_id` (`proration_behavior="none"`). |
+| FR-5.4 | `OFFER_TRIAL_EXTENSION` → Extend `trial_end` (`7` to `tenant.max_trial_extension_days`, `proration_behavior="none"`) and surface `tenant.onboarding_url`. |
+| FR-5.5 | `PROCESS_CANCEL` → Cancel subscription at `period_end` (not immediate).                             |
+| FR-5.6 | User must explicitly accept the offer in the modal before any Stripe mutation is executed.          |
+| FR-5.7 | If the user declines the offer (or a retention mutation fails after retry) → execute `cancel_at_period_end=True`. |
+| FR-5.8 | All Stripe mutations are logged in the `ChurnSession` record with outcome and error details if any. |
+
+---
+
+## 4B & 4C Roadmap Scope (Deferred Post-4A)
+
+| Phase     | Deliverable                                                      | Status   |
+| --------- | ---------------------------------------------------------------- | -------- |
+| Phase 4A  | **Offer 2 (Secret Lite Tier Downsell)** & **Offer 3 (Free Time-Reset + Setup Trial Extension)** | Active Next |
+| Phase 4B  | **Offer 4 (SLA Credit + pgvector RAG)** & **Offer 5 (Feature Unlock Webhook)** | Deferred |
+| Phase 4C  | **90-day commission webhook ledger** (`invoice.payment_succeeded`) | Deferred |
 
 ---
 

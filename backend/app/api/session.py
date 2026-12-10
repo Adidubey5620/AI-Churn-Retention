@@ -32,11 +32,12 @@ from app.schemas.session import (
 )
 from app.services.gemini import GeminiFallbackError, call_gemini
 from app.services.stripe_engine import (
+    AlreadyOnLitePlanError,
     NoActiveSubscriptionError,
     StripeExecutionError,
     resolve_stripe_action,
 )
-from app.services.telemetry import build_telemetry_context, calculate_days_inactive
+from app.services.telemetry import build_telemetry_context
 from app.utils.security import get_current_tenant
 
 logger = structlog.get_logger(__name__)
@@ -126,6 +127,8 @@ async def start_session(
         monthly_spend_usd=body.monthly_spend_usd,
         last_active_date=body.last_active_date,
         custom_context=dict(body.custom_context) if body.custom_context else None,
+        subscription_status=body.subscription_status,
+        tenant=tenant,
     )
     days_inactive = telemetry["days_inactive"]
 
@@ -135,6 +138,7 @@ async def start_session(
         ai_message, _, _, _ = await call_gemini(
             telemetry=telemetry,
             conversation_history=[],
+            tenant=tenant,
         )
     except GeminiFallbackError as exc:
         log.error("gemini_fallback_on_session_start", error=str(exc))
@@ -144,6 +148,7 @@ async def start_session(
         tenant_id=tenant.id,
         stripe_customer_id=body.stripe_customer_id,
         subscription_tier=body.subscription_tier,
+        subscription_status=body.subscription_status,
         last_active_date=body.last_active_date,
         monthly_spend_usd=body.monthly_spend_usd,
         days_inactive=days_inactive,
@@ -224,18 +229,20 @@ async def send_message(
     raw_response: dict = {}
 
     try:
+        telemetry = build_telemetry_context(
+            stripe_customer_id=session.stripe_customer_id,
+            subscription_tier=session.subscription_tier,
+            monthly_spend_usd=float(session.monthly_spend_usd),
+            last_active_date=session.last_active_date,
+            custom_context=session.custom_context or {},
+            subscription_status=getattr(session, "subscription_status", None),
+            tenant=tenant,
+        )
         ai_message, intent_classified, classification, raw_response = await call_gemini(
-            telemetry={
-                "stripe_customer_id": session.stripe_customer_id,
-                "subscription_tier": session.subscription_tier,
-                "monthly_spend_usd": float(session.monthly_spend_usd),
-                "last_active_date": session.last_active_date.isoformat(),
-                "days_inactive": session.days_inactive,
-                "is_inactive": session.days_inactive > 14,
-                "custom_context": session.custom_context or {},
-            },
+            telemetry=telemetry,
             conversation_history=history,
             force_classify=force_classify,
+            tenant=tenant,
         )
     except GeminiFallbackError as exc:
         log.error("gemini_fallback_on_message", error=str(exc))
@@ -281,11 +288,14 @@ async def send_message(
     )
 
 
-def _extract_suggested_action_params(session: ChurnSession) -> tuple[int, int, int]:
-    """Extract (pause_duration_months, discount_percent, discount_duration_months) from messages."""
+def _extract_suggested_action_params(
+    session: ChurnSession,
+) -> tuple[int, int, int, int]:
+    """Extract (pause_months, discount_percent, discount_months, trial_extension_days) from messages."""
     pause_months = 3
     discount_percent = 20
     discount_months = 3
+    trial_extension_days = 14
 
     for msg in sorted(session.messages, key=lambda m: m.created_at, reverse=True):
         if msg.role == "assistant" and isinstance(msg.gemini_raw, dict):
@@ -299,13 +309,15 @@ def _extract_suggested_action_params(session: ChurnSession) -> tuple[int, int, i
                         discount_percent = int(action["discount_percent"])
                     if action.get("discount_duration_months") is not None:
                         discount_months = int(action["discount_duration_months"])
+                    if action.get("trial_extension_days") is not None:
+                        trial_extension_days = int(action["trial_extension_days"])
                     break
 
-    return pause_months, discount_percent, discount_months
+    return pause_months, discount_percent, discount_months, trial_extension_days
 
 
 # ---------------------------------------------------------------------------
-# POST /api/session/{session_id}/resolve — Phase 2 Stripe Execution
+# POST /api/session/{session_id}/resolve — Phase 2 + Phase 4A Stripe Execution
 # ---------------------------------------------------------------------------
 @router.post("/{session_id}/resolve", response_model=ResolveResponse)
 @limiter.limit("10/minute")
@@ -340,8 +352,8 @@ async def resolve_session(
             detail=f"Invalid classified intent on session: {session.intent}",
         ) from exc
 
-    pause_months, discount_percent, discount_months = _extract_suggested_action_params(
-        session
+    pause_months, discount_percent, discount_months, trial_days = (
+        _extract_suggested_action_params(session)
     )
 
     try:
@@ -354,6 +366,11 @@ async def resolve_session(
             pause_duration_months=pause_months,
             discount_percent=discount_percent,
             discount_duration_months=discount_months,
+            lite_price_id=tenant.lite_price_id,
+            lite_plan_name=tenant.lite_plan_name,
+            trial_extension_days=trial_days,
+            max_trial_extension_days=tenant.max_trial_extension_days,
+            onboarding_url=tenant.onboarding_url,
         )
     except NoActiveSubscriptionError as exc:
         log.warning(
@@ -363,6 +380,16 @@ async def resolve_session(
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
             detail="No active Stripe subscription found for this customer.",
+        ) from exc
+    except AlreadyOnLitePlanError as exc:
+        log.warning(
+            "already_on_lite_plan",
+            stripe_subscription_id=exc.stripe_subscription_id,
+            lite_price_id=exc.lite_price_id,
+        )
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="Subscription is already on the Lite plan.",
         ) from exc
     except StripeExecutionError as exc:
         session.user_decision = body.user_decision
@@ -401,6 +428,7 @@ async def resolve_session(
         stripe_action_taken=result.stripe_action_taken,
         stripe_subscription_id=result.stripe_subscription_id,
         confirmation_message=result.confirmation_message,
+        onboarding_url=result.onboarding_url,
         session_status=result.session_status,
     )
 

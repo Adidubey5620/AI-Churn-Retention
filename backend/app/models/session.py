@@ -41,6 +41,9 @@ class ChurnSession(Base):
     subscription_tier: Mapped[str] = mapped_column(
         String(100), nullable=False
     )
+    subscription_status: Mapped[str | None] = mapped_column(
+        String(30), nullable=True, default=None
+    )
     last_active_date: Mapped[date] = mapped_column(Date, nullable=False)
     monthly_spend_usd: Mapped[float] = mapped_column(Float, nullable=False)
     days_inactive: Mapped[int] = mapped_column(Integer, nullable=False)

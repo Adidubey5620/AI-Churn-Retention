@@ -1,12 +1,14 @@
-"""Stripe action execution engine (Phase 2).
+"""Stripe action execution engine (Phase 2 + Phase 4A).
 
 Implements:
-- Subscription resolution from stripe_customer_id (highest MRR if multiple)
+- Subscription resolution from stripe_customer_id (status in 'active'/'trialing', highest MRR)
 - Subscription pause via Pause Collection (behavior='void', max 3 months)
 - Repeating coupon creation and subscription attachment (Stripe SDK v17 discounts syntax)
+- Lite tier downsell via Subscription.modify_async(items=..., proration_behavior='none')
+- Trial extension via Subscription.modify_async(trial_end=..., proration_behavior='none')
 - End-of-period cancellation (cancel_at_period_end=True, never immediate)
 - Retry once with 2s async delay on Stripe 429 / 5xx errors
-- Mandatory compliance fallback to cancel_at_period_end if pause/discount fails
+- Mandatory compliance fallback to cancel_at_period_end on terminal 429/5xx/Stripe errors
 """
 
 from __future__ import annotations
@@ -32,17 +34,31 @@ DISCOUNT_MIN_PERCENT = 5
 DISCOUNT_MAX_PERCENT = 30
 DISCOUNT_MIN_MONTHS = 1
 DISCOUNT_MAX_MONTHS = 3
+TRIAL_MIN_DAYS = 7
 RETRY_DELAY_SECONDS = 2.0
 
 T = TypeVar("T")
 
 
 class NoActiveSubscriptionError(Exception):
-    """Raised when a Stripe customer has no active subscription."""
+    """Raised when a Stripe customer has no active or trialing subscription."""
 
     def __init__(self, stripe_customer_id: str) -> None:
         self.stripe_customer_id = stripe_customer_id
-        super().__init__(f"No active subscription found for customer {stripe_customer_id}")
+        super().__init__(
+            f"No active or trialing subscription found for customer {stripe_customer_id}"
+        )
+
+
+class AlreadyOnLitePlanError(Exception):
+    """Raised when the subscriber's subscription is already on the tenant's Lite price."""
+
+    def __init__(self, stripe_subscription_id: str, lite_price_id: str) -> None:
+        self.stripe_subscription_id = stripe_subscription_id
+        self.lite_price_id = lite_price_id
+        super().__init__(
+            f"Subscription {stripe_subscription_id} is already on Lite price {lite_price_id}"
+        )
 
 
 class StripeExecutionError(Exception):
@@ -58,11 +74,25 @@ class StripeResolutionResult:
     """Result of executing a retention or cancellation action in Stripe."""
 
     stripe_subscription_id: str
-    outcome: Literal["PAUSED", "DISCOUNTED", "CANCELLED"]
+    outcome: Literal[
+        "PAUSED",
+        "DISCOUNTED",
+        "DOWNGRADED",
+        "TRIAL_EXTENDED",
+        "CANCELLED",
+    ]
     stripe_action_taken: str
     session_status: Literal["COMPLETED", "STRIPE_ERROR"]
-    db_outcome: Literal["PAUSED", "DISCOUNTED", "CANCELLED", "STRIPE_ERROR"]
+    db_outcome: Literal[
+        "PAUSED",
+        "DISCOUNTED",
+        "DOWNGRADED",
+        "TRIAL_EXTENDED",
+        "CANCELLED",
+        "STRIPE_ERROR",
+    ]
     confirmation_message: str
+    onboarding_url: str | None = None
     stripe_error_log: dict[str, Any] | None = None
 
 
@@ -137,38 +167,34 @@ async def _run_with_retry(
     raise AssertionError("Unreachable")  # pragma: no cover
 
 
-# def _subscription_mrr(sub: Any) -> int:
-#     """Compute monthly recurring revenue (in cents) safely across Stripe SDK shapes."""
-#     items_obj = getattr(sub, "items", None)
-#     items_data = getattr(items_obj, "data", None) if items_obj is not None else None
-#     if items_data:
-#         total = 0
-#         for item in items_data:
-#             price = getattr(item, "price", None)
-#             unit_amount = getattr(price, "unit_amount", None) or 0
-#             quantity = getattr(item, "quantity", None) or 1
-#             total += int(unit_amount) * int(quantity)
-#         return total
-
-#     plan = getattr(sub, "plan", None)
-#     plan_amount = getattr(plan, "amount", None) or 0 if plan is not None else 0
-#     quantity = getattr(sub, "quantity", None) or 1
-#     return int(plan_amount) * int(quantity)
+def _get_attr_or_key(obj: Any, key: str, default: Any = None) -> Any:
+    """Safely read a key from StripeObject/dict without colliding with dict methods like .items()."""
+    if isinstance(obj, dict):
+        return obj.get(key, default)
+    return getattr(obj, key, default)
 
 
 def _subscription_mrr(sub: Any) -> int:
     """Compute monthly recurring revenue (in cents), normalizing yearly plans."""
-    items_obj = getattr(sub, "items", None)
-    items_data = getattr(items_obj, "data", None) if items_obj is not None else None
+    items_obj = _get_attr_or_key(sub, "items")
+    items_data = _get_attr_or_key(items_obj, "data") if items_obj is not None else None
     if items_data:
         total = 0
         for item in items_data:
-            price = getattr(item, "price", None)
-            unit_amount = getattr(price, "unit_amount", None) or 0
-            quantity = getattr(item, "quantity", None) or 1
-            recurring = getattr(price, "recurring", None)
-            interval = getattr(recurring, "interval", "month") if recurring else "month"
-            interval_count = getattr(recurring, "interval_count", 1) or 1 if recurring else 1
+            price = _get_attr_or_key(item, "price")
+            unit_amount = _get_attr_or_key(price, "unit_amount") or 0
+            quantity = _get_attr_or_key(item, "quantity") or 1
+            recurring = _get_attr_or_key(price, "recurring")
+            interval = (
+                _get_attr_or_key(recurring, "interval", "month")
+                if recurring
+                else "month"
+            )
+            interval_count = (
+                (_get_attr_or_key(recurring, "interval_count") or 1)
+                if recurring
+                else 1
+            )
 
             if interval == "year":
                 monthly_amount = int(unit_amount) // (12 * int(interval_count))
@@ -178,28 +204,34 @@ def _subscription_mrr(sub: Any) -> int:
             total += monthly_amount * int(quantity)
         return total
 
-    plan = getattr(sub, "plan", None)
-    plan_amount = getattr(plan, "amount", None) or 0 if plan is not None else 0
-    quantity = getattr(sub, "quantity", None) or 1
+    plan = _get_attr_or_key(sub, "plan")
+    plan_amount = _get_attr_or_key(plan, "amount") or 0 if plan is not None else 0
+    quantity = _get_attr_or_key(sub, "quantity") or 1
     return int(plan_amount) * int(quantity)
 
 
 async def resolve_subscription_id(stripe_customer_id: str) -> str:
-    """Fetch the active subscription for a Stripe customer (highest MRR if multiple)."""
+    """Fetch the active or trialing subscription for a Stripe customer (highest MRR if multiple)."""
     stripe.api_key = settings.STRIPE_SECRET_KEY
     subscriptions = await stripe.Subscription.list_async(
         customer=stripe_customer_id,
-        status="active",
-        limit=5,
+        status="all",
+        limit=10,
     )
+    eligible = [
+        sub
+        for sub in subscriptions.data
+        if _get_attr_or_key(sub, "status") in ("active", "trialing")
+    ]
 
-    if not subscriptions.data:
+    if not eligible:
         raise NoActiveSubscriptionError(stripe_customer_id)
 
-    if len(subscriptions.data) == 1:
-        return subscriptions.data[0].id
+    if len(eligible) == 1:
+        return str(_get_attr_or_key(eligible[0], "id"))
 
-    return max(subscriptions.data, key=_subscription_mrr).id
+    best = max(eligible, key=_subscription_mrr)
+    return str(_get_attr_or_key(best, "id"))
 
 
 async def execute_pause(
@@ -263,6 +295,59 @@ async def execute_discount(
     )
 
 
+async def apply_downsell(
+    stripe_subscription_id: str,
+    lite_price_id: str,
+    *,
+    idempotency_key: str | None = None,
+) -> stripe.Subscription:
+    """Switch subscription item to tenant's configured Lite price without proration."""
+    stripe.api_key = settings.STRIPE_SECRET_KEY
+    sub = await stripe.Subscription.retrieve_async(stripe_subscription_id)
+    first_item = sub["items"]["data"][0]  # Always index dict-style (never sub.items)
+    item_id = first_item["id"]
+    current_price_id = first_item["price"]["id"]
+
+    if current_price_id == lite_price_id:
+        raise AlreadyOnLitePlanError(stripe_subscription_id, lite_price_id)
+
+    params: dict[str, Any] = {
+        "items": [{"id": item_id, "price": lite_price_id}],
+        "proration_behavior": "none",
+    }
+    if idempotency_key:
+        params["idempotency_key"] = idempotency_key
+
+    return await stripe.Subscription.modify_async(stripe_subscription_id, **params)
+
+
+async def apply_trial_extension(
+    stripe_subscription_id: str,
+    extension_days: int,
+    *,
+    max_days: int = 21,
+    idempotency_key: str | None = None,
+) -> stripe.Subscription:
+    """Extend trial_end from max(now, existing_trial_end) without proration."""
+    stripe.api_key = settings.STRIPE_SECRET_KEY
+    clamped_days = max(TRIAL_MIN_DAYS, min(int(extension_days), int(max_days)))
+
+    sub = await stripe.Subscription.retrieve_async(stripe_subscription_id)
+    now_ts = int(datetime.now(tz=timezone.utc).timestamp())
+    existing_trial_end = int(_get_attr_or_key(sub, "trial_end") or 0)
+    base_ts = max(now_ts, existing_trial_end)
+    new_ts = base_ts + clamped_days * 86400
+
+    params: dict[str, Any] = {
+        "trial_end": new_ts,
+        "proration_behavior": "none",
+    }
+    if idempotency_key:
+        params["idempotency_key"] = idempotency_key
+
+    return await stripe.Subscription.modify_async(stripe_subscription_id, **params)
+
+
 async def execute_cancel(
     stripe_subscription_id: str,
     *,
@@ -287,6 +372,11 @@ async def resolve_stripe_action(
     pause_duration_months: int = 3,
     discount_percent: int = 20,
     discount_duration_months: int = 3,
+    lite_price_id: str | None = None,
+    lite_plan_name: str | None = None,
+    trial_extension_days: int = 14,
+    max_trial_extension_days: int = 21,
+    onboarding_url: str | None = None,
 ) -> StripeResolutionResult:
     """Route classified intent + user decision to Stripe with retry & compliance fallback."""
     sub_id = existing_subscription_id
@@ -300,9 +390,6 @@ async def resolve_stripe_action(
     # --- Pause accepted ---
     if intent == ChurnIntent.OFFER_PAUSE and user_decision == "ACCEPT":
         clamped_months = max(1, min(int(pause_duration_months), PAUSE_MAX_MONTHS))
-        resumes_at = int(  # <-- ADD THIS BEFORE _run_with_retry
-            (datetime.now(tz=timezone.utc) + timedelta(days=clamped_months * 30)).timestamp()
-        )
         try:
             await _run_with_retry(
                 lambda: execute_pause(
@@ -372,6 +459,86 @@ async def resolve_stripe_action(
                 primary_error=exc,
             )
 
+    # --- Downsell accepted (Offer 2) ---
+    if intent == ChurnIntent.OFFER_DOWNSELL and user_decision == "ACCEPT":
+        if not lite_price_id:
+            raise StripeExecutionError(
+                "Tenant Lite price is not configured",
+                error_log={
+                    "action": "switch_price",
+                    "session_id": session_id,
+                    "subscription_id": sub_id,
+                    "error_type": "ConfigurationError",
+                    "message": "lite_price_id is not configured on tenant",
+                    "timestamp": datetime.now(tz=timezone.utc).isoformat(),
+                },
+            )
+        plan_label = lite_plan_name or "Lite Plan"
+        try:
+            await _run_with_retry(
+                lambda: apply_downsell(
+                    sub_id,
+                    lite_price_id,
+                    idempotency_key=f"{session_id}:downsell",
+                ),
+                action="switch_price",
+                subscription_id=sub_id,
+                session_id=session_id,
+            )
+            return StripeResolutionResult(
+                stripe_subscription_id=sub_id,
+                outcome="DOWNGRADED",
+                stripe_action_taken="switch_price",
+                session_status="COMPLETED",
+                db_outcome="DOWNGRADED",
+                confirmation_message=(
+                    f"Done! You've been switched to the {plan_label} with no "
+                    f"proration charge today. Welcome to a lighter fit!"
+                ),
+            )
+        except StripeExecutionError as exc:
+            return await _execute_mandatory_fallback_cancel(
+                session_id=session_id,
+                sub_id=sub_id,
+                primary_error=exc,
+            )
+
+    # --- Trial extension accepted (Offer 3) ---
+    if intent == ChurnIntent.OFFER_TRIAL_EXTENSION and user_decision == "ACCEPT":
+        clamped_days = max(
+            TRIAL_MIN_DAYS, min(int(trial_extension_days), int(max_trial_extension_days))
+        )
+        try:
+            await _run_with_retry(
+                lambda: apply_trial_extension(
+                    sub_id,
+                    clamped_days,
+                    max_days=max_trial_extension_days,
+                    idempotency_key=f"{session_id}:trial_extension",
+                ),
+                action="extend_trial",
+                subscription_id=sub_id,
+                session_id=session_id,
+            )
+            return StripeResolutionResult(
+                stripe_subscription_id=sub_id,
+                outcome="TRIAL_EXTENDED",
+                stripe_action_taken="extend_trial",
+                session_status="COMPLETED",
+                db_outcome="TRIAL_EXTENDED",
+                onboarding_url=onboarding_url,
+                confirmation_message=(
+                    f"You're all set — we've added {clamped_days} extra days to your "
+                    f"trial at $0 so you have plenty of time to finish setting up."
+                ),
+            )
+        except StripeExecutionError as exc:
+            return await _execute_mandatory_fallback_cancel(
+                session_id=session_id,
+                sub_id=sub_id,
+                primary_error=exc,
+            )
+
     # --- Decline retention offer OR direct PROCESS_CANCEL ---
     await _run_with_retry(
         lambda: execute_cancel(sub_id, idempotency_key=f"{session_id}:cancel"),
@@ -398,7 +565,7 @@ async def _execute_mandatory_fallback_cancel(
     sub_id: str,
     primary_error: StripeExecutionError,
 ) -> StripeResolutionResult:
-    """Mandatory compliance fallback: cancel at period end if pause/discount fails."""
+    """Mandatory compliance fallback: cancel at period end if retention mutation fails."""
     error_log = dict(primary_error.error_log)
     try:
         await _run_with_retry(

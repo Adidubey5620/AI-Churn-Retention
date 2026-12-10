@@ -37,17 +37,20 @@ def _make_subscription(
     *,
     unit_amount: int | None = 4900,
     quantity: int = 1,
+    status: str = "active",
     use_legacy_plan: bool = False,
 ) -> SimpleNamespace:
     if use_legacy_plan:
         return SimpleNamespace(
             id=sub_id,
+            status=status,
             items=SimpleNamespace(data=[]),
             plan=SimpleNamespace(amount=unit_amount),
             quantity=quantity,
         )
     return SimpleNamespace(
         id=sub_id,
+        status=status,
         items=SimpleNamespace(
             data=[
                 SimpleNamespace(
@@ -159,8 +162,8 @@ async def test_resolve_subscription_id_single_and_highest_mrr(monkeypatch: pytes
     assert resolved == "sub_highMRR222"
     list_mock.assert_awaited_once_with(
         customer="cus_testCustomer1234",
-        status="active",
-        limit=5,
+        status="all",
+        limit=10,
     )
 
 

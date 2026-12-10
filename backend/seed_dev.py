@@ -11,6 +11,7 @@ from __future__ import annotations
 import asyncio
 import os
 import sys
+from decimal import Decimal
 
 # Allow running from the backend/ directory
 sys.path.insert(0, os.path.dirname(__file__))
@@ -38,6 +39,12 @@ async def seed() -> None:
     engine = create_async_engine(settings.DATABASE_URL, echo=False)
     session_factory = async_sessionmaker(engine, class_=AsyncSession, expire_on_commit=False)
 
+    lite_price_id = os.getenv("DEV_LITE_PRICE_ID") or "price_dev_lite_placeholder"
+    lite_plan_name = "Lite Plan"
+    lite_plan_price_usd = Decimal("29.00")
+    onboarding_url = "https://cal.com/acme-analytics/onboarding"
+    max_trial_extension_days = 21
+
     async with session_factory() as db:
         # Check if already seeded
         from sqlalchemy import select
@@ -46,9 +53,20 @@ async def seed() -> None:
 
         if existing:
             existing.allowed_origins = TEST_ORIGINS
+            existing.lite_price_id = lite_price_id
+            existing.lite_plan_name = lite_plan_name
+            existing.lite_plan_price_usd = lite_plan_price_usd
+            existing.onboarding_url = onboarding_url
+            existing.max_trial_extension_days = max_trial_extension_days
             await db.commit()
+            await db.refresh(existing)
             print(f"[seed] Test tenant already exists: {existing.id}")
-            print(f"[seed] Updated allowed_origins: {TEST_ORIGINS}")
+            print(f"[seed] Updated allowed_origins: {existing.allowed_origins}")
+            print(f"[seed] lite_price_id: {existing.lite_price_id}")
+            print(f"[seed] lite_plan_name: {existing.lite_plan_name}")
+            print(f"[seed] lite_plan_price_usd: {existing.lite_plan_price_usd}")
+            print(f"[seed] onboarding_url: {existing.onboarding_url}")
+            print(f"[seed] max_trial_extension_days: {existing.max_trial_extension_days}")
             print(f"[seed] API key (plaintext): {TEST_API_KEY}")
         else:
             tenant = Tenant(
@@ -56,11 +74,17 @@ async def seed() -> None:
                 api_key_hash=hash_api_key(TEST_API_KEY),
                 allowed_origins=TEST_ORIGINS,
                 stripe_connect=False,
+                lite_price_id=lite_price_id,
+                lite_plan_name=lite_plan_name,
+                lite_plan_price_usd=lite_plan_price_usd,
+                onboarding_url=onboarding_url,
+                max_trial_extension_days=max_trial_extension_days,
             )
             db.add(tenant)
             await db.commit()
             await db.refresh(tenant)
             print(f"[seed] Created test tenant: {tenant.id}")
+            print(f"[seed] lite_price_id: {tenant.lite_price_id}")
             print(f"[seed] API key (plaintext): {TEST_API_KEY}")
             print(f"[seed] Use this header: X-Api-Key: {TEST_API_KEY}")
 

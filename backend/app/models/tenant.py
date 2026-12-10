@@ -2,8 +2,9 @@ from __future__ import annotations
 
 import uuid
 from datetime import datetime
+from decimal import Decimal
 
-from sqlalchemy import ARRAY, Boolean, DateTime, String, Text, func
+from sqlalchemy import ARRAY, Boolean, DateTime, Integer, Numeric, String, Text, func
 from sqlalchemy.dialects.postgresql import UUID
 from sqlalchemy.orm import Mapped, mapped_column
 
@@ -27,6 +28,21 @@ class Tenant(Base):
     )
     stripe_connect: Mapped[bool] = mapped_column(
         Boolean, nullable=False, default=False
+    )
+    lite_price_id: Mapped[str | None] = mapped_column(
+        String(255), nullable=True, default=None
+    )
+    lite_plan_name: Mapped[str | None] = mapped_column(
+        String(100), nullable=True, default=None
+    )
+    lite_plan_price_usd: Mapped[Decimal | None] = mapped_column(
+        Numeric(10, 2), nullable=True, default=None
+    )
+    onboarding_url: Mapped[str | None] = mapped_column(
+        Text, nullable=True, default=None
+    )
+    max_trial_extension_days: Mapped[int] = mapped_column(
+        Integer, nullable=False, default=21, server_default="21"
     )
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, server_default=func.now()

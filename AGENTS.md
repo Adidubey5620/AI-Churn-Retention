@@ -1,8 +1,10 @@
 # AGENTS.md — Churn-Rescue MVP Engineering Standards
 
 > **Project:** Churn-Rescue MVP (B2B SaaS)
-> **Last Updated:** 2026-12-07
-> **Status:** Phase 1 Complete — Ready for Phase 2
+> **Last Updated:** 2026-12-10
+> **Status:** Phase 1–3 Complete (incl. Option C UI Refinement) — Ready for Phase 4A
+>
+> **Verified Phase 3 Baseline:** 17 passing backend `pytest` tests, `churn-rescue.min.js` at ~1.43 KB gzipped (`1,447` bytes), `pnpm build` chaining `build:embed`, and Next.js `Inter` font + `520px × 720px` modal layout verified.
 
 ---
 
@@ -75,9 +77,14 @@ uv run uvicorn app.main:app --reload
 2. **All API payloads** must have a corresponding `interface` or `type` defined in `src/types/api.ts`.
 3. **All React components** must be typed with explicit `Props` interfaces — no inline destructuring without a named type.
 4. **Zod schemas** for runtime validation of any data crossing a trust boundary (embed snippet → modal, modal → API).
-5. **Enum-like unions** for intent categories:
+5. **Enum-like unions** for intent categories (5 intents in Phase 4A):
    ```typescript
-   type ChurnIntent = "OFFER_PAUSE" | "OFFER_DISCOUNT" | "PROCESS_CANCEL";
+   type ChurnIntent =
+     | "OFFER_PAUSE"
+     | "OFFER_DISCOUNT"
+     | "OFFER_DOWNSELL"
+     | "OFFER_TRIAL_EXTENSION"
+     | "PROCESS_CANCEL";
    ```
 
 ---
@@ -95,7 +102,9 @@ class SessionStartRequest(BaseModel):
 
     stripe_customer_id: str = Field(..., pattern=r"^cus_[a-zA-Z0-9]+$")
     subscription_tier: str = Field(..., min_length=1)
+    subscription_status: str | None = Field(default=None, max_length=30)
     last_active_date: date
+    monthly_spend_usd: float = Field(..., ge=0, le=100000)
     custom_context: dict[str, str] | None = Field(default=None, max_length=10)
 ```
 
@@ -105,15 +114,23 @@ class SessionStartRequest(BaseModel):
 2. **No raw `dict` returns** from endpoints — always serialize through a Pydantic model.
 3. **All database models** use SQLAlchemy 2.x `Mapped[]` annotations, never legacy `Column()` without type hints.
 4. **All Stripe object IDs** must be validated with regex patterns (`^cus_`, `^sub_`, `^pi_`, etc.).
-5. **Enum for intents** — use `StrEnum`:
+5. **Enum for intents** — use `StrEnum` (5 intents in Phase 4A):
    ```python
    from enum import StrEnum
 
    class ChurnIntent(StrEnum):
        OFFER_PAUSE = "OFFER_PAUSE"
        OFFER_DISCOUNT = "OFFER_DISCOUNT"
+       OFFER_DOWNSELL = "OFFER_DOWNSELL"
+       OFFER_TRIAL_EXTENSION = "OFFER_TRIAL_EXTENSION"
        PROCESS_CANCEL = "PROCESS_CANCEL"
    ```
+
+### Phase 4A Engineering Guardrails (NON-NEGOTIABLE)
+
+1. **Backend-first contract lock:** Implement and `pytest` all backend Pydantic schemas, ORM migrations, and Stripe mutations before syncing `frontend/src/types/api.ts` and `OfferCard.tsx`.
+2. **Server-side truth override:** `target_plan_name`, `target_plan_price_usd`, and `onboarding_url` MUST always be sourced/overridden from the PostgreSQL `Tenant` record (never trusted from LLM output); cast `Decimal` → `float(tenant.lite_plan_price_usd)` under `ConfigDict(strict=True)`, and clamp `trial_extension_days` between `7` and `tenant.max_trial_extension_days`.
+3. **Stripe v17 async rule:** Always index subscription items via dict access `sub["items"]["data"][0]["id"]` (never `sub.items`, which collides with Python's `dict.items()` method), and allow `status` in `("active", "trialing")` during subscription lookup.
 
 ---
 

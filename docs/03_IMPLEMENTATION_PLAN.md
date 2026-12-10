@@ -1,8 +1,8 @@
 # 03 — Implementation Plan
 
 > **Product:** Churn-Rescue MVP
-> **Version:** 1.1 (Corrections: fallback logic, inactive threshold, pause cap)
-> **Last Updated:** 2026-11-30
+> **Version:** 1.2 (Phase 3 Closed — Phase 4A–4C Roadmap)
+> **Last Updated:** 2026-12-10
 
 ---
 
@@ -217,112 +217,50 @@ Phase 1                    Phase 2                    Phase 3
 
 ---
 
-## Phase 3: Next.js Embeddable Modal + Snippet
+## Phase 3: Next.js Embeddable Modal + Snippet [x] COMPLETE
 
 **Goal:** A production-ready dark-mode chat modal served via iframe, with an embeddable `<script>` snippet that founders install on their site.
 
-**Prerequisites:** Phase 2 checkpoint passed. Backend fully functional via curl.
+**Status:** Complete (Steps 3.1–3.5, CORS hardening, `/expire` cleanup, `build:embed` chaining in `pnpm build`, and Option C UI refinement verified — 17 passing backend `pytest` tests, `churn-rescue.min.js` at `1,447` bytes gzipped, `pnpm lint` + `pnpm build` clean).
 
-### Step 3.1: Next.js Project Setup
-
-| Task | Details |
-|------|---------|
-| Initialize Next.js app in `frontend/` | App Router, TypeScript strict mode |
-| Configure `tsconfig.json` | Per AGENTS.md §2 strict settings |
-| Set up API types | `src/types/api.ts` — all request/response interfaces from Architecture doc §2 |
-| Set up API client | `src/lib/api-client.ts` — typed `fetch` wrapper with error handling |
-| Create Zod schemas | Runtime validation for API responses |
-| Verify: `pnpm dev` starts | Next.js dev server boots clean |
-
-**Deliverable:** Next.js app scaffolded with strict types.
-
-### Step 3.2: Chat Modal Component
-
-| Task | Details |
-|------|---------|
-| Create `ChurnModal` component | `src/components/ChurnModal/` |
-| Dark-mode design | Dark background (#0a0a0a), rounded message bubbles, monochrome palette |
-| Message input | Text input with send button, 2000-char limit, Enter to send |
-| Message display | User messages (right, blue), AI messages (left, gray) |
-| Loading state | Typing indicator while waiting for Gemini response |
-| Offer display | When intent classified, show ACCEPT/DECLINE buttons |
-| Confirmation screen | "Subscription paused for 3 months" with auto-close |
-| Error state | "Something went wrong" with retry button |
-| Responsive design | Works on mobile (min-width: 320px) |
-| Verify: Visual review | Modal renders correctly in dark mode |
-
-**Deliverable:** Chat modal component is visually complete and functional.
-
-### Step 3.3: Modal ↔ Backend Integration
-
-| Task | Details |
-|------|---------|
-| Wire session start | On modal open → `POST /api/session/start` → display AI opening message |
-| Wire message exchange | On send → `POST /api/session/{id}/message` → display AI response |
-| Handle classification response | When `intent_classified=true`, transition to offer UI |
-| Wire resolve | On ACCEPT/DECLINE → `POST /api/session/{id}/resolve` → show confirmation |
-| Handle errors | Network errors, 4xx, 5xx → display error state |
-| Handle session expiry | If 15 min elapsed, show "Session expired" with option to restart |
-| Verify: Full flow in browser | Start → chat → classify → accept → confirmation |
-
-**Deliverable:** Modal communicates with backend end-to-end.
-
-### Step 3.4: Embeddable JavaScript Snippet
-
-| Task | Details |
-|------|---------|
-| Create `src/lib/embed.ts` | Entry point for the embeddable snippet |
-| Implement `window.ChurnRescue.init()` | Accepts `{ apiKey, cancelSelector, stripeCustomerId, tier, lastActive, ... }` |
-| Attach click listener to cancel selector | `document.querySelector(selector).addEventListener('click', ...)` |
-| Create iframe on click | Points to our Next.js modal page, passes config via `postMessage` |
-| Implement `postMessage` protocol | Snippet ↔ iframe communication for init data and close events |
-| Style iframe container | Full-screen overlay, centered iframe, backdrop blur |
-| Close on ESC key | Keyboard accessibility |
-| Close on backdrop click | Outside modal click closes |
-| Build to `public/churn-rescue.min.js` | Webpack/esbuild bundle, < 15 KB gzipped |
-| Verify: Install on test HTML page | Snippet intercepts button, opens modal, full flow works |
-
-**Deliverable:** Embeddable snippet works on a third-party HTML page.
-
-### Step 3.5: CORS & Security Hardening
-
-| Task | Details |
-|------|---------|
-| Configure FastAPI CORS | Allowlist from tenant's `allowed_origins` |
-| Validate `X-Api-Key` matches origin | Prevent key theft across domains |
-| Set iframe `sandbox` attributes | `allow-scripts allow-same-origin allow-forms` |
-| CSP headers on modal page | Restrict to our API domain only |
-| Verify: Cross-origin request from allowed domain | 200 OK |
-| Verify: Cross-origin request from disallowed domain | 403 Forbidden |
-
-**Deliverable:** CORS and security hardened for multi-tenant embed.
+- [x] **Step 3.1:** Next.js 16 App Router + `shadcn/ui` (`pnpm` strict TypeScript, `src/types/api.ts`, `src/lib/api-client.ts`, Zod runtime validation)
+- [x] **Step 3.2 & 3.3:** `ChurnModal` + isolated `OfferCard.tsx` + `/embed` iframe route (`postMessage` handshake, Turn-1 chips, 2000-char composer hidden on non-chat screens) + **Option C UI polish** (`Inter` font, synced `520px × 720px` modal/iframe dimensions, pinned header, `flex-1 min-h-0 overflow-y-auto` transcript pane)
+- [x] **Step 3.4:** Vanilla TS embed snippet (`src/lib/embed.ts` → `public/churn-rescue.min.js` at `3,075` bytes raw / `1,447` bytes gzipped, chained via `build:embed` inside `pnpm build`) + Bootstrap 5 `public/test-host.html`
+- [x] **Step 3.5:** Dynamic per-tenant `Origin` enforcement (`403 Forbidden`), `seed_dev.py` local allowlist, `POST /api/session/{session_id}/expire`, `/embed` CSP headers (`'unsafe-eval'` scoped to `NODE_ENV === "development"`), and `tests/test_phase3_cors.py`
 
 ---
 
-### 🔒 Phase 3 Verification Checkpoint (Final MVP Gate)
+## Phase 4A: Offer 2 (Lite Tier Downsell) & Offer 3 (Trial Extension) [ ] NEXT
 
-> [!IMPORTANT]
-> **All items below must pass before declaring MVP complete.**
+**Goal:** Expand from 3 intents to 5 intents (`OFFER_DOWNSELL` and `OFFER_TRIAL_EXTENSION`), enforcing backend-first schema locking, server-side `Tenant` truth overrides, and Stripe v17 async mutations.
 
-| # | Verification | Method | Expected Result |
-|---|-------------|--------|-----------------|
-| 1 | Snippet loads on external page | Add `<script>` to test HTML | No console errors, `window.ChurnRescue` defined |
-| 2 | Cancel button intercepted | Click the cancel button | Native navigation prevented, modal opens |
-| 3 | Telemetry passed correctly | Check `POST /api/session/start` payload | All backend variables present |
-| 4 | AI opening message displayed | Modal shows first AI message | Contextual to telemetry data |
-| 5 | User can type and send | Type a message, click send | Message appears in chat, AI responds |
-| 6 | Intent classification | Complete 1-3 exchanges | Offer displayed (Pause/Discount/Cancel) |
-| 7 | Accept offer | Click ACCEPT | Stripe action executed, confirmation shown |
-| 8 | Decline offer | Click DECLINE | Subscription cancelled at period end, confirmation shown |
-| 9 | Modal closes | After confirmation | Auto-closes after 3 seconds |
-| 10 | Mobile responsive | Open on 375px wide viewport | Modal usable, text readable |
-| 11 | ESC to close | Press ESC during chat | Modal closes, session marked EXPIRED |
-| 12 | CORS enforcement | Request from unauthorized origin | 403 Forbidden |
-| 13 | Bundle size | Check `churn-rescue.min.js` | < 15 KB gzipped |
-| 14 | No CSS conflicts | Snippet on a Bootstrap site | No style leakage in either direction |
-| 15 | Full end-to-end | External page → cancel → chat → classify → pause → confirm | Complete flow, Stripe reflects change |
+### Part 1: Backend + `pytest` [ ]
 
-**Gate decision:** Engineer + stakeholder walk through all 15 checks. All must pass ✅.
+- [ ] **Step 4A.1 — Tenant & Session Schema + Alembic Migration:** Add `lite_price_id`, `lite_plan_name`, `lite_plan_price_usd`, `onboarding_url`, and `max_trial_extension_days` (default `21`) to `Tenant` (`models/tenant.py`), add nullable `subscription_status` (`String(30)`) to `ChurnSession` (`models/session.py`), generate a single Alembic migration, and update `seed_dev.py` to read `DEV_LITE_PRICE_ID` from `.env` alongside dev Lite tier & onboarding values.
+- [ ] **Step 4A.2 — Strict Pydantic Contracts:** Update `ChurnIntent` (`schemas/intent.py`), `SessionStartRequest` (optional `subscription_status: str | None = None`), `SuggestedAction` (`type`, `target_plan_name`, `target_plan_price_usd`, `trial_extension_days`, `onboarding_url`), and `ResolveResponse` (`"DOWNGRADED"`, `"TRIAL_EXTENDED"`, optional `onboarding_url`).
+- [ ] **Step 4A.3 — Gemini Priority Hierarchy & Truth Overrides:** Update `services/gemini.py` system prompt + `GEMINI_RESPONSE_SCHEMA` with the 5-level offer-routing priority hierarchy; always override `target_plan_name`, `target_plan_price_usd`, and `onboarding_url` from the PostgreSQL `Tenant` record and clamp `trial_extension_days` to `7..tenant.max_trial_extension_days`.
+- [ ] **Step 4A.4 — Stripe v17 Downsell & Trial Extension:** Update `services/stripe_engine.py` and `api/session.py` to support `status` in `("active", "trialing")`, use `sub["items"]["data"][0]["id"]` (never `sub.items`), implement `apply_downsell()` and `apply_trial_extension()` with `proration_behavior="none"`, deterministic idempotency keys, 1 retry on 429/5xx, and mandatory fallback `cancel_at_period_end=True`.
+- [ ] **Step 4A.5 — Phase 4A Backend `pytest` Gate:** Add comprehensive tests covering `OFFER_DOWNSELL`, `OFFER_TRIAL_EXTENSION`, `Tenant` truth overrides, `trial_extension_days` clamping, `trialing` subscription resolution, `sub["items"]["data"][0]["id"]` indexing, and mandatory fallback cancel.
+
+### Part 2: Frontend Sync [ ]
+
+- [ ] **Step 4A.6 — Types & Zod Sync:** Update `frontend/src/types/api.ts` to match backend schemas 1-to-1 (`OFFER_DOWNSELL`, `OFFER_TRIAL_EXTENSION`, `"DOWNGRADED"`, `"TRIAL_EXTENDED"`, `onboarding_url`, `subscription_status`).
+- [ ] **Step 4A.7 — `OfferCard.tsx` & `ChurnModal.tsx`:** Add `OFFER_DOWNSELL` and `OFFER_TRIAL_EXTENSION` cards in `OfferCard.tsx` and render optional `onboarding_url` CTA on `CONFIRMED` screen in `ChurnModal.tsx`.
+- [ ] **Step 4A.8 — `embed.ts` & `test-host.html`:** Support optional `subscriptionStatus` in `ChurnRescueInitConfig` / `embed.ts` and add downsell/trial simulation presets in `public/test-host.html`.
+- [ ] **Step 4A.9 — Frontend Gate:** Run `pnpm lint` and `pnpm build` (rebuilding `churn-rescue.min.js` < 15 KB gzipped) with 0 errors and 0 warnings.
+
+---
+
+## Phase 4B: Offer 4 (SLA Credit + RAG) & Offer 5 (Feature Unlock Webhook) [ ] DEFERRED
+
+- [ ] **Offer 4 (SLA Credit + pgvector RAG):** Ingest tenant docs/changelogs into `pgvector` for outage/reliability troubleshooting + Stripe credit balance adjustment.
+- [ ] **Offer 5 (Feature Unlock Webhook):** Signed outbound webhook to tenant backend to unlock gated features/seats upon retention acceptance.
+
+---
+
+## Phase 4C: Stripe Commission Webhook Ledger [ ] DEFERRED
+
+- [ ] **90-Day Commission Attribution:** Implement `invoice.payment_succeeded` handling in `api/webhook.py` to track saved MRR over a 90-day attribution window in a commission ledger table.
 
 ---
 

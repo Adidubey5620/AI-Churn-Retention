@@ -1,8 +1,8 @@
 # 02 — Architecture & Technical Decisions
 
 > **Product:** Churn-Rescue MVP
-> **Version:** 1.1 (Corrections: fallback logic, inactive threshold, pause cap)
-> **Last Updated:** 2026-11-30
+> **Version:** 1.2 (Phase 4A Contracts & Stripe v17 Mutations)
+> **Last Updated:** 2026-12-10
 
 ---
 
@@ -69,6 +69,7 @@
 {
   "stripe_customer_id": "cus_abc123XYZ",
   "subscription_tier": "pro",
+  "subscription_status": "active",
   "last_active_date": "2026-10-01",
   "monthly_spend_usd": 49.00,
   "custom_context": {
@@ -84,29 +85,24 @@
 class SessionStartRequest(BaseModel):
     model_config = ConfigDict(strict=True, frozen=True)
 
-    stripe_customer_id: str = Field(..., pattern=r"^cus_[a-zA-Z0-9]{14,}$")
-    subscription_tier: str = Field(..., min_length=1, max_length=50)
+    stripe_customer_id: str = Field(..., pattern=r"^cus_[a-zA-Z0-9]+$")
+    subscription_tier: str = Field(..., min_length=1)
+    subscription_status: str | None = Field(default=None, max_length=30)
     last_active_date: date
     monthly_spend_usd: float = Field(..., ge=0, le=100000)
-    custom_context: dict[str, str] | None = Field(default=None)
-
-    @field_validator("custom_context")
-    @classmethod
-    def limit_custom_context(cls, v: dict[str, str] | None) -> dict[str, str] | None:
-        if v and len(v) > 10:
-            raise ValueError("custom_context limited to 10 key-value pairs")
-        return v
+    custom_context: dict[str, str] | None = Field(default=None, max_length=10)
 ```
 
 **TypeScript Schema (Frontend):**
 
 ```typescript
-interface SessionStartPayload {
-  stripe_customer_id: string;      // must match /^cus_[a-zA-Z0-9]{14,}$/
+interface SessionStartRequest {
+  stripe_customer_id: string;      // must match /^cus_[a-zA-Z0-9]+$/
   subscription_tier: string;
+  subscription_status?: string | null | undefined;
   last_active_date: string;        // ISO 8601 date (YYYY-MM-DD)
   monthly_spend_usd: number;
-  custom_context?: Record<string, string>;
+  custom_context?: Record<string, string> | null | undefined;
 }
 ```
 
@@ -197,10 +193,14 @@ class UserMessageRequest(BaseModel):
 class SuggestedAction(BaseModel):
     model_config = ConfigDict(strict=True, frozen=True)
 
-    type: Literal["pause", "discount", "cancel"]
+    type: Literal["pause", "discount", "downsell", "trial_extension", "cancel"]
     pause_duration_months: int | None = Field(default=None, ge=1, le=3)   # max 3 months
     discount_percent: int | None = Field(default=None, ge=5, le=50)
     discount_duration_months: int | None = Field(default=None, ge=1, le=6)
+    target_plan_name: str | None = Field(default=None, max_length=100)
+    target_plan_price_usd: float | None = Field(default=None, ge=0)
+    trial_extension_days: int | None = Field(default=None, ge=7, le=30)   # V1 default tenant clamp: 21
+    onboarding_url: str | None = Field(default=None, max_length=500)
 
 class IntentClassification(BaseModel):
     model_config = ConfigDict(strict=True, frozen=True)
@@ -262,11 +262,18 @@ class ResolveResponse(BaseModel):
     model_config = ConfigDict(strict=True, frozen=True)
 
     session_id: UUID
-    outcome: Literal["PAUSED", "DISCOUNTED", "CANCELLED"]
+    outcome: Literal[
+        "PAUSED",
+        "DISCOUNTED",
+        "DOWNGRADED",
+        "TRIAL_EXTENDED",
+        "CANCELLED",
+    ]
     stripe_action_taken: str
     stripe_subscription_id: str = Field(..., pattern=r"^sub_[a-zA-Z0-9]+$")
     confirmation_message: str
-    session_status: Literal["COMPLETED"]
+    onboarding_url: str | None = None
+    session_status: Literal["COMPLETED", "STRIPE_ERROR"]
 ```
 
 ---
@@ -283,15 +290,26 @@ class ResolveResponse(BaseModel):
 ```text
 You are a churn-prevention specialist for a B2B SaaS product. Your job is to
 understand why a subscriber wants to cancel and classify their intent into one
-of three categories so the system can take the appropriate billing action.
+of five categories so the system can take the appropriate billing action.
 
 ## Subscriber Context (injected per-session)
 - Stripe Customer ID: {stripe_customer_id}
 - Subscription Tier: {subscription_tier}
+- Subscription Status: {subscription_status}
 - Monthly Spend: ${monthly_spend_usd}
 - Last Active Date: {last_active_date}
 - Days Since Last Active: {days_inactive}
+- Lite Tier Available: {lite_tier_summary}
+- Onboarding URL: {onboarding_url}
 - Custom Context: {custom_context}
+
+## Offer-Routing Priority Hierarchy
+1. Explicit underutilization (wasted tokens, unused seats, unused Pro tier) -> OFFER_DOWNSELL
+   (overrides passive inactivity telemetry when lite_price_id is configured).
+2. Trialing status or setup/onboarding friction -> OFFER_TRIAL_EXTENSION (7–21 days + onboarding_url).
+3. Temporary break / off-season / 21+ days inactive without quota or onboarding complaint -> OFFER_PAUSE.
+4. Pure price objection (active user) -> OFFER_DISCOUNT.
+5. Explicit refusal / shutdown -> PROCESS_CANCEL.
 
 ## Rules
 1. Be empathetic, concise, and human. No corporate jargon.
@@ -303,13 +321,19 @@ of three categories so the system can take the appropriate billing action.
      considering, or what feature is missing.
    - If 7 < days_inactive <= 14: Ask generally what changed or what got in the way.
 4. HARD RULE: If days_inactive > 14, you MUST NOT classify as OFFER_DISCOUNT.
-   Inactive users get OFFER_PAUSE or PROCESS_CANCEL only.
 5. OFFER_DISCOUNT is only for active users who cite price as the primary reason.
 6. When you have enough information to classify, respond with a natural-language
    offer AND the structured classification JSON.
 7. Discount caps: max 30% off, max 3 months duration.
 8. Pause caps: max 3 months.
+9. Trial extension bounds: 7 to max_trial_extension_days (default 21).
 ```
+
+> [!IMPORTANT]
+> **Server-Side Truth Override:**
+> - `target_plan_name`, `target_plan_price_usd`, and `onboarding_url` returned in `IntentClassification` MUST always be sourced/overridden from the PostgreSQL `Tenant` record (never trusted from Gemini output), and `trial_extension_days` MUST be clamped server-side between `7` and `tenant.max_trial_extension_days` (default `21`).
+> - Cast `float(tenant.lite_plan_price_usd)` when populating `SuggestedAction.target_plan_price_usd` to avoid `Decimal` vs `float` validation errors under Pydantic `ConfigDict(strict=True)`.
+> - If Gemini returns `OFFER_DOWNSELL` when `tenant.lite_price_id is None`, deterministically fall back to `OFFER_PAUSE` (when `days_inactive > 14`) or `OFFER_DISCOUNT` (otherwise).
 
 ### 3.2 Gemini Response Schema (for `response_schema` parameter)
 
@@ -332,7 +356,13 @@ of three categories so the system can take the appropriate billing action.
       "properties": {
         "intent": {
           "type": "string",
-          "enum": ["OFFER_PAUSE", "OFFER_DISCOUNT", "PROCESS_CANCEL"]
+          "enum": [
+            "OFFER_PAUSE",
+            "OFFER_DISCOUNT",
+            "OFFER_DOWNSELL",
+            "OFFER_TRIAL_EXTENSION",
+            "PROCESS_CANCEL"
+          ]
         },
         "confidence": {
           "type": "number",
@@ -348,7 +378,7 @@ of three categories so the system can take the appropriate billing action.
           "properties": {
             "type": {
               "type": "string",
-              "enum": ["pause", "discount", "cancel"]
+              "enum": ["pause", "discount", "downsell", "trial_extension", "cancel"]
             },
             "pause_duration_months": {
               "type": "integer",
@@ -360,13 +390,31 @@ of three categories so the system can take the appropriate billing action.
               "type": "integer",
               "nullable": true,
               "minimum": 5,
-              "maximum": 50
+              "maximum": 30
             },
             "discount_duration_months": {
               "type": "integer",
               "nullable": true,
               "minimum": 1,
-              "maximum": 6
+              "maximum": 3
+            },
+            "target_plan_name": {
+              "type": "string",
+              "nullable": true
+            },
+            "target_plan_price_usd": {
+              "type": "number",
+              "nullable": true
+            },
+            "trial_extension_days": {
+              "type": "integer",
+              "nullable": true,
+              "minimum": 7,
+              "maximum": 30
+            },
+            "onboarding_url": {
+              "type": "string",
+              "nullable": true
             }
           },
           "required": ["type"]
@@ -404,18 +452,22 @@ messages = [
 
 ### 4.1 Execution Matrix
 
-| AI Intent         | User Decision | Stripe API Call                                        | Fallback (after 1 retry)                                         |
-| ----------------- | ------------- | ------------------------------------------------------ | ---------------------------------------------------------------- |
-| `OFFER_PAUSE`     | `ACCEPT`      | `stripe.Subscription.modify(pause_collection={...})`   | Execute `cancel_at_period_end=True` + log `STRIPE_ERROR`         |
-| `OFFER_PAUSE`     | `DECLINE`     | `stripe.Subscription.cancel(at_period_end=True)`       | Execute `cancel_at_period_end=True` + log `STRIPE_ERROR`         |
-| `OFFER_DISCOUNT`  | `ACCEPT`      | `stripe.Coupon.create()` → `stripe.Subscription.modify(coupon=...)` | Execute `cancel_at_period_end=True` + log `STRIPE_ERROR` |
-| `OFFER_DISCOUNT`  | `DECLINE`     | `stripe.Subscription.cancel(at_period_end=True)`       | Execute `cancel_at_period_end=True` + log `STRIPE_ERROR`         |
-| `PROCESS_CANCEL`  | (auto)        | `stripe.Subscription.cancel(at_period_end=True)`       | Log `STRIPE_ERROR`; alert founder for manual follow-up           |
+| AI Intent               | User Decision | Stripe API Call                                                                 | Fallback (after 1 retry)                                 |
+| ----------------------- | ------------- | ------------------------------------------------------------------------------- | -------------------------------------------------------- |
+| `OFFER_PAUSE`           | `ACCEPT`      | `stripe.Subscription.modify_async(pause_collection={...})`                      | Execute `cancel_at_period_end=True` + log `STRIPE_ERROR` |
+| `OFFER_PAUSE`           | `DECLINE`     | `stripe.Subscription.modify_async(cancel_at_period_end=True)`                   | Log `STRIPE_ERROR`; alert founder                        |
+| `OFFER_DISCOUNT`        | `ACCEPT`      | `stripe.Coupon.create_async()` → `Subscription.modify_async(discounts=[...])`   | Execute `cancel_at_period_end=True` + log `STRIPE_ERROR` |
+| `OFFER_DISCOUNT`        | `DECLINE`     | `stripe.Subscription.modify_async(cancel_at_period_end=True)`                   | Log `STRIPE_ERROR`; alert founder                        |
+| `OFFER_DOWNSELL`        | `ACCEPT`      | `Subscription.modify_async(items=[{"id": item_id, "price": lite_price_id}], proration_behavior="none")` | Execute `cancel_at_period_end=True` + log `STRIPE_ERROR` |
+| `OFFER_DOWNSELL`        | `DECLINE`     | `stripe.Subscription.modify_async(cancel_at_period_end=True)`                   | Log `STRIPE_ERROR`; alert founder                        |
+| `OFFER_TRIAL_EXTENSION` | `ACCEPT`      | `Subscription.modify_async(trial_end=new_ts, proration_behavior="none")`        | Execute `cancel_at_period_end=True` + log `STRIPE_ERROR` |
+| `OFFER_TRIAL_EXTENSION` | `DECLINE`     | `stripe.Subscription.modify_async(cancel_at_period_end=True)`                   | Log `STRIPE_ERROR`; alert founder                        |
+| `PROCESS_CANCEL`        | (auto)        | `stripe.Subscription.modify_async(cancel_at_period_end=True)`                   | Log `STRIPE_ERROR`; alert founder for manual follow-up   |
 
 > [!CAUTION]
 > **Compliance Requirement:** When a user has accepted a cancel flow (or declined a retention offer), failing to execute that cancellation creates a chargeback and compliance liability. The fallback cancel for failed pause/discount operations is mandatory — it is not optional. The exception is `PROCESS_CANCEL` itself failing, where we cannot safely re-cancel; that case must be escalated to the founder for manual resolution.
 
-### 4.2 Stripe Pause Collection Implementation
+### 4.2 Stripe Pause Collection Implementation (SDK v17 Async)
 
 ```python
 async def execute_pause(
@@ -423,9 +475,9 @@ async def execute_pause(
     duration_months: int,
 ) -> stripe.Subscription:
     """Pause billing collection for N months."""
-    resume_date = datetime.utcnow() + timedelta(days=duration_months * 30)
+    resume_date = datetime.now(tz=timezone.utc) + timedelta(days=duration_months * 30)
 
-    return stripe.Subscription.modify(
+    return await stripe.Subscription.modify_async(
         stripe_subscription_id,
         pause_collection={
             "behavior": "void",                    # Don't invoice during pause
@@ -434,7 +486,7 @@ async def execute_pause(
     )
 ```
 
-### 4.3 Stripe Discount Implementation
+### 4.3 Stripe Discount Implementation (SDK v17 Async)
 
 ```python
 async def execute_discount(
@@ -442,28 +494,28 @@ async def execute_discount(
     percent_off: int,
     duration_months: int,
 ) -> stripe.Subscription:
-    """Apply a temporary discount coupon."""
-    coupon = stripe.Coupon.create(
+    """Apply a temporary discount coupon using Stripe v17 discounts syntax."""
+    coupon = await stripe.Coupon.create_async(
         percent_off=percent_off,
         duration="repeating",
         duration_in_months=duration_months,
         name=f"Churn-Rescue {percent_off}% off for {duration_months}mo",
     )
 
-    return stripe.Subscription.modify(
+    return await stripe.Subscription.modify_async(
         stripe_subscription_id,
-        coupon=coupon.id,
+        discounts=[{"coupon": coupon.id}],
     )
 ```
 
-### 4.4 Stripe Cancel Implementation
+### 4.4 Stripe Cancel Implementation (SDK v17 Async)
 
 ```python
 async def execute_cancel(
     stripe_subscription_id: str,
 ) -> stripe.Subscription:
     """Cancel at end of current billing period."""
-    return stripe.Subscription.modify(
+    return await stripe.Subscription.modify_async(
         stripe_subscription_id,
         cancel_at_period_end=True,
     )
@@ -529,34 +581,81 @@ async def execute_cancel(
 > [!CAUTION]
 > **Compliance Rule (REVISED):** When a user accepts a retention offer (pause/discount) and the Stripe API call fails after retries, we MUST execute a fallback `cancel_at_period_end` to avoid trapping the user in a paid subscription against their stated intent. This prevents chargebacks. The fallback cancel must also be logged as `STRIPE_ERROR` so the founder can review the failed retention attempt. Never leave a user who intended to cancel in an active, billing subscription state.
 
-### 4.6 Stripe Subscription ID Resolution
+### 4.6 Stripe Subscription ID Resolution (`active` + `trialing`)
 
-The frontend sends `stripe_customer_id`. We need the `subscription_id` for mutations.
+The frontend sends `stripe_customer_id`. We need the `subscription_id` (and item ID / trial end) for mutations.
+
+> [!IMPORTANT]
+> **Stripe v17 Async Dict Indexing Rule:** Always access subscription items as `sub["items"]["data"][0]["id"]` (never `sub.items`, which collides with Python's `dict.items()` method on StripeObject subclasses). Lookup MUST check `status` in `("active", "trialing")` so trial-extension candidates are resolved cleanly.
 
 ```python
-async def resolve_subscription_id(stripe_customer_id: str) -> str:
-    """Fetch the active subscription for a customer.
-
-    Assumes one active subscription per customer (B2B SaaS standard).
-    If multiple exist, use the one with the highest MRR.
-    """
-    subscriptions = stripe.Subscription.list(
+async def resolve_subscription(stripe_customer_id: str) -> stripe.Subscription:
+    """Fetch the active or trialing subscription for a customer (highest MRR if multiple)."""
+    subscriptions = await stripe.Subscription.list_async(
         customer=stripe_customer_id,
-        status="active",
-        limit=5,
+        status="all",
+        limit=10,
     )
+    eligible = [s for s in subscriptions.data if s.status in ("active", "trialing")]
 
-    if not subscriptions.data:
+    if not eligible:
         raise NoActiveSubscriptionError(stripe_customer_id)
 
-    if len(subscriptions.data) == 1:
-        return subscriptions.data[0].id
+    if len(eligible) == 1:
+        return eligible[0]
 
-    # Multiple subscriptions: pick highest MRR
-    return max(
-        subscriptions.data,
-        key=lambda s: s.plan.amount * s.quantity
-    ).id
+    return max(eligible, key=_subscription_mrr)
+```
+
+### 4.7 Stripe Downsell Implementation (Phase 4A)
+
+```python
+async def apply_downsell(
+    stripe_subscription_id: str,
+    lite_price_id: str,
+    *,
+    idempotency_key: str | None = None,
+) -> stripe.Subscription:
+    """Downgrade subscription item to tenant's configured Lite price without proration."""
+    sub = await stripe.Subscription.retrieve_async(stripe_subscription_id)
+    first_item = sub["items"]["data"][0]  # Never use sub.items
+    item_id = first_item["id"]
+    current_price_id = first_item["price"]["id"]
+
+    # Guardrail: avoid redundant modification if subscriber is already on lite_price_id
+    if current_price_id == lite_price_id:
+        raise AlreadyOnLitePlanError(stripe_subscription_id, lite_price_id)
+
+    return await stripe.Subscription.modify_async(
+        stripe_subscription_id,
+        items=[{"id": item_id, "price": lite_price_id}],
+        proration_behavior="none",
+        **({"idempotency_key": idempotency_key} if idempotency_key else {}),
+    )
+```
+
+### 4.8 Stripe Trial Extension Implementation (Phase 4A)
+
+```python
+async def apply_trial_extension(
+    stripe_subscription_id: str,
+    extension_days: int,
+    *,
+    idempotency_key: str | None = None,
+) -> stripe.Subscription:
+    """Extend trial_end from max(now, existing_trial_end) without proration."""
+    sub = await stripe.Subscription.retrieve_async(stripe_subscription_id)
+    now_ts = int(datetime.now(tz=timezone.utc).timestamp())
+    existing_trial_end = sub.get("trial_end") or 0
+    base_ts = max(now_ts, int(existing_trial_end))
+    new_ts = base_ts + extension_days * 86400
+
+    return await stripe.Subscription.modify_async(
+        stripe_subscription_id,
+        trial_end=new_ts,
+        proration_behavior="none",
+        **({"idempotency_key": idempotency_key} if idempotency_key else {}),
+    )
 ```
 
 ---
@@ -572,13 +671,18 @@ CREATE EXTENSION IF NOT EXISTS "uuid-ossp";
 
 -- Tenant: the SaaS founder who installs Churn-Rescue
 CREATE TABLE tenants (
-    id              UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
-    company_name    VARCHAR(255) NOT NULL,
-    api_key_hash    VARCHAR(255) NOT NULL,       -- bcrypt hash
-    allowed_origins TEXT[] NOT NULL DEFAULT '{}', -- CORS allowlist
-    stripe_connect  BOOLEAN NOT NULL DEFAULT false,
-    created_at      TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-    updated_at      TIMESTAMPTZ NOT NULL DEFAULT NOW()
+    id                        UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
+    company_name              VARCHAR(255) NOT NULL,
+    api_key_hash              VARCHAR(255) NOT NULL,       -- bcrypt hash
+    allowed_origins           TEXT[] NOT NULL DEFAULT '{}', -- CORS allowlist
+    stripe_connect            BOOLEAN NOT NULL DEFAULT false,
+    lite_price_id             VARCHAR(255),                -- Phase 4A: Stripe Lite tier price ID
+    lite_plan_name            VARCHAR(100),                -- Phase 4A: Display name for Lite tier
+    lite_plan_price_usd       NUMERIC(10, 2),              -- Phase 4A: Monthly price for Lite tier
+    onboarding_url            TEXT,                        -- Phase 4A: Setup guide / calendar link
+    max_trial_extension_days  INTEGER NOT NULL DEFAULT 21, -- Phase 4A: Upper clamp for trial extension
+    created_at                TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    updated_at                TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 
 CREATE UNIQUE INDEX idx_tenants_api_key_hash ON tenants(api_key_hash);
@@ -590,19 +694,20 @@ CREATE TABLE churn_sessions (
     stripe_customer_id      VARCHAR(255) NOT NULL,
     stripe_subscription_id  VARCHAR(255),          -- resolved during session
     subscription_tier       VARCHAR(50) NOT NULL,
+    subscription_status     VARCHAR(30),           -- Phase 4A: e.g. active | trialing (persisted across turns)
     last_active_date        DATE NOT NULL,
     monthly_spend_usd       NUMERIC(10, 2) NOT NULL,
     days_inactive           INTEGER NOT NULL,
     custom_context          JSONB DEFAULT '{}',
 
     -- AI classification
-    intent                  VARCHAR(20),            -- OFFER_PAUSE | OFFER_DISCOUNT | PROCESS_CANCEL
+    intent                  VARCHAR(30),            -- OFFER_PAUSE | OFFER_DISCOUNT | OFFER_DOWNSELL | OFFER_TRIAL_EXTENSION | PROCESS_CANCEL
     confidence              NUMERIC(3, 2),
     churn_reason_summary    TEXT,
 
     -- Outcome
     user_decision           VARCHAR(10),            -- ACCEPT | DECLINE
-    outcome                 VARCHAR(20),            -- PAUSED | DISCOUNTED | CANCELLED | STRIPE_ERROR
+    outcome                 VARCHAR(20),            -- PAUSED | DISCOUNTED | DOWNGRADED | TRIAL_EXTENDED | CANCELLED | STRIPE_ERROR
     stripe_action_taken     VARCHAR(50),
     stripe_error_log        JSONB,
 
@@ -644,10 +749,11 @@ CREATE INDEX idx_messages_session ON session_messages(session_id);
 | ADR-05| Tenant API key auth (not OAuth/JWT)     | Accepted |
 | ADR-06| Session-scoped Gemini context (no cross-session memory) | Accepted |
 
-### ADR-04: iframe Isolation for Embed Snippet
+### ADR-04: iframe Isolation & Environment-Scoped CSP
 
-**Decision:** The chat modal runs inside an iframe pointed at our Next.js domain, not injected directly into the host page's DOM.
+**Decision:** The chat modal runs inside an iframe pointed at our Next.js `/embed` route, not injected directly into the host page's DOM.
 **Rationale:** Complete CSS/JS isolation. No conflicts with the founder's existing styles, frameworks, or event handlers. The snippet only manages the iframe lifecycle and `postMessage` communication.
+**CSP Rule (Phase 3):** The `/embed` route sets `Content-Security-Policy` restricting `connect-src` to `'self'` plus the configured FastAPI origin. `'unsafe-eval'` is permitted in `script-src` **only** when `NODE_ENV === "development"` (required by React 19 / Turbopack dev callstack reconstruction); production builds enforce strict `script-src 'self' 'unsafe-inline'`.
 
 ### ADR-05: Tenant API Key Auth
 

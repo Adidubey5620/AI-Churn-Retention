@@ -16,6 +16,7 @@ class SessionStartRequest(BaseModel):
 
     stripe_customer_id: str = Field(..., pattern=r"^cus_[a-zA-Z0-9]+$")
     subscription_tier: str = Field(..., min_length=1)
+    subscription_status: str | None = Field(default=None, max_length=30)
     last_active_date: date
     monthly_spend_usd: float = Field(..., ge=0, le=100000)
     custom_context: dict[str, str] | None = Field(default=None, max_length=10)
@@ -54,10 +55,14 @@ class SuggestedAction(BaseModel):
 
     model_config = ConfigDict(strict=True, frozen=True)
 
-    type: Literal["pause", "discount", "cancel"]
+    type: Literal["pause", "discount", "downsell", "trial_extension", "cancel"]
     pause_duration_months: int | None = Field(default=None, ge=1, le=3)
     discount_percent: int | None = Field(default=None, ge=5, le=50)
     discount_duration_months: int | None = Field(default=None, ge=1, le=6)
+    target_plan_name: str | None = Field(default=None, max_length=100)
+    target_plan_price_usd: float | None = Field(default=None, ge=0)
+    trial_extension_days: int | None = Field(default=None, ge=7, le=30)
+    onboarding_url: str | None = Field(default=None, max_length=500)
 
 
 class IntentClassification(BaseModel):
@@ -98,10 +103,17 @@ class ResolveResponse(BaseModel):
     model_config = ConfigDict(strict=True, frozen=True)
 
     session_id: UUID
-    outcome: Literal["PAUSED", "DISCOUNTED", "CANCELLED"]
+    outcome: Literal[
+        "PAUSED",
+        "DISCOUNTED",
+        "DOWNGRADED",
+        "TRIAL_EXTENDED",
+        "CANCELLED",
+    ]
     stripe_action_taken: str
     stripe_subscription_id: str = Field(..., pattern=r"^sub_[a-zA-Z0-9]+$")
     confirmation_message: str
+    onboarding_url: str | None = None
     session_status: Literal["COMPLETED", "STRIPE_ERROR"]
 
 
