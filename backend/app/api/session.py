@@ -37,7 +37,7 @@ from app.services.stripe_engine import (
     StripeExecutionError,
     resolve_stripe_action,
 )
-from app.services.telemetry import build_telemetry_context
+from app.services.telemetry import build_opening_message, build_telemetry_context
 from app.utils.security import get_current_tenant
 
 logger = structlog.get_logger(__name__)
@@ -113,7 +113,7 @@ async def start_session(
     tenant: Tenant = Depends(get_current_tenant),
     db: AsyncSession = Depends(get_db),
 ) -> SessionStartResponse:
-    """Start a new churn-rescue session and return Gemini's opening message."""
+    """Start a new churn-rescue session and return the deterministic Turn-1 greeting."""
     log = logger.bind(
         tenant_id=str(tenant.id),
         stripe_customer_id=body.stripe_customer_id,
@@ -121,27 +121,25 @@ async def start_session(
     log.info("session_start_requested")
 
     # Build telemetry context
+    custom_ctx = dict(body.custom_context) if body.custom_context else None
     telemetry = build_telemetry_context(
         stripe_customer_id=body.stripe_customer_id,
         subscription_tier=body.subscription_tier,
         monthly_spend_usd=body.monthly_spend_usd,
         last_active_date=body.last_active_date,
-        custom_context=dict(body.custom_context) if body.custom_context else None,
+        custom_context=custom_ctx,
         subscription_status=body.subscription_status,
         tenant=tenant,
     )
     days_inactive = telemetry["days_inactive"]
 
-    # Call Gemini for the opening message (empty history = first message)
-    ai_message = GEMINI_FALLBACK_MESSAGE
-    try:
-        ai_message, _, _, _ = await call_gemini(
-            telemetry=telemetry,
-            conversation_history=[],
-            tenant=tenant,
-        )
-    except GeminiFallbackError as exc:
-        log.error("gemini_fallback_on_session_start", error=str(exc))
+    # Deterministic Turn-1 greeting (zero Gemini latency; LLM starts on Turn 2 /message)
+    ai_message = build_opening_message(
+        subscription_tier=body.subscription_tier,
+        subscription_status=body.subscription_status,
+        days_inactive=days_inactive,
+        custom_context=custom_ctx,
+    )
 
     # Persist the ChurnSession
     session = ChurnSession(
@@ -152,7 +150,7 @@ async def start_session(
         last_active_date=body.last_active_date,
         monthly_spend_usd=body.monthly_spend_usd,
         days_inactive=days_inactive,
-        custom_context=dict(body.custom_context) if body.custom_context else {},
+        custom_context=custom_ctx or {},
         status="ACTIVE",
         exchange_count=0,
         expires_at=_get_session_expiry(),
@@ -165,6 +163,7 @@ async def start_session(
         session_id=session.id,
         role="assistant",
         content=ai_message,
+        gemini_raw=None,
     )
     db.add(opening_msg)
     await db.commit()

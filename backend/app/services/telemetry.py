@@ -19,9 +19,42 @@ PAUSE_MAX_MONTHS = 3          # Hard cap (approved 2026-11-30)
 
 
 def calculate_days_inactive(last_active_date: date) -> int:
-    """Return the number of calendar days since last_active_date (UTC today)."""
+    """Return non-negative UTC calendar days elapsed since last_active_date."""
     today = datetime.now(tz=timezone.utc).date()
-    return (today - last_active_date).days
+    return max((today - last_active_date).days, 0)
+
+
+def build_opening_message(
+    subscription_tier: str | None = None,
+    subscription_status: str | None = None,
+    days_inactive: int | None = None,
+    custom_context: dict[str, str] | None = None,
+) -> str:
+    """Generate the deterministic Turn-1 greeting (no LLM call; mirrored in frontend)."""
+    if (subscription_status or "").strip().lower() == "trialing":
+        return (
+            "I noticed you're still on your trial—did you run into a setup "
+            "blocker, or do you just need a bit more time to evaluate?"
+        )
+
+    usage_note = (custom_context or {}).get("usage_note")
+    if isinstance(usage_note, str) and usage_note.strip():
+        return (
+            "I noticed you're only using part of your current plan—are you "
+            "looking to cut down unused capacity, or did something else change?"
+        )
+
+    if days_inactive is not None and days_inactive > INACTIVE_THRESHOLD_DAYS:
+        return (
+            "I noticed you haven't logged in for a few weeks—are you wrapping "
+            "up a project, taking a break, or running into something we can help with?"
+        )
+
+    plan_label = (subscription_tier or "").strip() or "subscription"
+    return (
+        f"Before you cancel your {plan_label}, what's the main reason it's no "
+        "longer working for you?"
+    )
 
 
 def build_telemetry_context(

@@ -16,7 +16,7 @@ import stripe
 from app.database import get_db
 from app.main import app
 from app.models.tenant import Tenant
-from app.services import gemini, stripe_engine
+from app.services import gemini, stripe_engine, telemetry
 from app.utils.security import hash_api_key
 
 TEST_RAW_KEY = "test-phase4a-key-12345"
@@ -1099,3 +1099,142 @@ async def test_message_persists_sanitized_alternative_offer_into_gemini_raw(monk
     stored_alt = assistant_msg.gemini_raw["classification"]["alternative_offer"]
     assert stored_alt["suggested_action"]["target_plan_name"] == "Lite Plan"
     assert stored_alt["suggested_action"]["target_plan_price_usd"] == 29.0
+
+
+# ---------------------------------------------------------------------------
+# Phase 4A.2 Deterministic Turn-1 Greeting & UTC Parity Tests
+# ---------------------------------------------------------------------------
+def test_build_opening_message_branches_priority_and_fallbacks():
+    # 1. Trialing takes highest precedence over usage_note and days_inactive > 14
+    msg_trial = telemetry.build_opening_message(
+        subscription_tier="Team Plan",
+        subscription_status="  TRIALING ",
+        days_inactive=25,
+        custom_context={"usage_note": "Using 18% of quota"},
+    )
+    assert (
+        msg_trial
+        == "I noticed you're still on your trial—did you run into a setup blocker, or do you just need a bit more time to evaluate?"
+    )
+
+    # 2. Non-empty trimmed usage_note overrides days_inactive > 14
+    msg_usage = telemetry.build_opening_message(
+        subscription_tier="Team Plan",
+        subscription_status="active",
+        days_inactive=25,
+        custom_context={"usage_note": "  Using 18% of monthly token quota  "},
+    )
+    assert (
+        msg_usage
+        == "I noticed you're only using part of your current plan—are you looking to cut down unused capacity, or did something else change?"
+    )
+
+    # 3. Whitespace usage_note falls through to days_inactive > 14
+    msg_inactive = telemetry.build_opening_message(
+        subscription_tier="Team Plan",
+        subscription_status="active",
+        days_inactive=15,
+        custom_context={"usage_note": "   "},
+    )
+    assert (
+        msg_inactive
+        == "I noticed you haven't logged in for a few weeks—are you wrapping up a project, taking a break, or running into something we can help with?"
+    )
+
+    # 4a. Default active user (boundary days_inactive == 14 does not hit > 14)
+    msg_default = telemetry.build_opening_message(
+        subscription_tier="  Pro Plan  ",
+        subscription_status="active",
+        days_inactive=14,
+        custom_context=None,
+    )
+    assert (
+        msg_default
+        == "Before you cancel your Pro Plan, what's the main reason it's no longer working for you?"
+    )
+
+    # 4b. Blank or None subscription_tier falls back to "subscription"
+    assert (
+        telemetry.build_opening_message(
+            subscription_tier="   ",
+            subscription_status=None,
+            days_inactive=2,
+            custom_context=None,
+        )
+        == "Before you cancel your subscription, what's the main reason it's no longer working for you?"
+    )
+    assert (
+        telemetry.build_opening_message(
+            subscription_tier=None,
+            subscription_status=None,
+            days_inactive=None,
+            custom_context=None,
+        )
+        == "Before you cancel your subscription, what's the main reason it's no longer working for you?"
+    )
+
+
+def test_calculate_days_inactive_clamps_future_date_under_utc():
+    utc_today = datetime.now(tz=timezone.utc).date()
+    assert telemetry.calculate_days_inactive(utc_today + timedelta(days=3)) == 0
+    assert telemetry.calculate_days_inactive(utc_today) == 0
+    assert telemetry.calculate_days_inactive(utc_today - timedelta(days=5)) == 5
+
+
+@pytest.mark.asyncio
+async def test_session_start_is_deterministic_and_never_calls_gemini():
+    tenant = _make_tenant()
+    fake_db = _FakeDb([tenant])
+    app.dependency_overrides[get_db] = lambda: fake_db
+
+    utc_today = datetime.now(tz=timezone.utc).date()
+
+    with (
+        patch(
+            "app.api.session.call_gemini",
+            AsyncMock(side_effect=AssertionError("Gemini must not be called on /start")),
+        ) as mock_call_gemini,
+        patch.object(
+            gemini._client.models,
+            "generate_content",
+            side_effect=AssertionError("Gemini must not be called on /start"),
+        ) as mock_generate,
+    ):
+        async with httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=app), base_url="http://test"
+        ) as client:
+            resp = await client.post(
+                "/api/session/start",
+                headers={"X-Api-Key": TEST_RAW_KEY},
+                json={
+                    "stripe_customer_id": "cus_instantTurn1",
+                    "subscription_tier": "team",
+                    "subscription_status": "active",
+                    "last_active_date": (utc_today - timedelta(days=21)).isoformat(),
+                    "monthly_spend_usd": 149.0,
+                    "custom_context": {
+                        "usage_note": "Using 18% of monthly token quota"
+                    },
+                },
+            )
+
+    expected_msg = (
+        "I noticed you're only using part of your current plan—are you "
+        "looking to cut down unused capacity, or did something else change?"
+    )
+    assert resp.status_code == 201
+    body = resp.json()
+    assert body["ai_message"] == expected_msg
+    assert body["session_status"] == "ACTIVE"
+    assert body["exchange_count"] == 0
+    assert body["max_exchanges"] == 5
+
+    assert mock_call_gemini.await_count == 0
+    assert mock_generate.call_count == 0
+
+    created_session = fake_db.added[0]
+    created_opening_msg = fake_db.added[1]
+    assert created_session.days_inactive == 21
+    assert created_opening_msg.role == "assistant"
+    assert created_opening_msg.content == expected_msg
+    assert created_opening_msg.gemini_raw is None
