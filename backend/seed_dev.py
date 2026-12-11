@@ -23,6 +23,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, create_async_engine, async_sess
 
 from app.config import settings
 from app.models.tenant import Tenant
+from app.schemas.policy import TenantOfferPolicy
 from app.utils.security import hash_api_key
 
 TEST_API_KEY = "churn-rescue-dev-key-12345"
@@ -44,6 +45,7 @@ async def seed() -> None:
     lite_plan_price_usd = Decimal("29.00")
     onboarding_url = "https://cal.com/acme-analytics/onboarding"
     max_trial_extension_days = 21
+    offer_policy = TenantOfferPolicy().model_dump(mode="json")
 
     async with session_factory() as db:
         # Check if already seeded
@@ -58,6 +60,7 @@ async def seed() -> None:
             existing.lite_plan_price_usd = lite_plan_price_usd
             existing.onboarding_url = onboarding_url
             existing.max_trial_extension_days = max_trial_extension_days
+            existing.offer_policy = offer_policy
             await db.commit()
             await db.refresh(existing)
             print(f"[seed] Test tenant already exists: {existing.id}")
@@ -67,6 +70,7 @@ async def seed() -> None:
             print(f"[seed] lite_plan_price_usd: {existing.lite_plan_price_usd}")
             print(f"[seed] onboarding_url: {existing.onboarding_url}")
             print(f"[seed] max_trial_extension_days: {existing.max_trial_extension_days}")
+            print(f"[seed] offer_policy: {existing.offer_policy}")
             print(f"[seed] API key (plaintext): {TEST_API_KEY}")
         else:
             tenant = Tenant(
@@ -79,6 +83,7 @@ async def seed() -> None:
                 lite_plan_price_usd=lite_plan_price_usd,
                 onboarding_url=onboarding_url,
                 max_trial_extension_days=max_trial_extension_days,
+                offer_policy=offer_policy,
             )
             db.add(tenant)
             await db.commit()

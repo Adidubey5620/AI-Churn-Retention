@@ -2,9 +2,9 @@
 
 > **Project:** Churn-Rescue MVP (B2B SaaS)
 > **Last Updated:** 2026-12-11
-> **Status:** Phase 4A.2 Complete — Ready for Phase 4A.3 (Homepage & Interactive Playground)
+> **Status:** Phase 4A.3 Complete — Ready for Phase 4A.4 (Per-Tenant Offer Policy & Deterministic Offer Router)
 >
-> **Verified Phase 4A.2 Baseline:** 35 passing backend `pytest` tests, `churn-rescue.min.js` at `1,744` bytes gzipped (`3,944` bytes raw), `pnpm lint` & `pnpm build` clean, Instant Turn-1 & pre-warmed embed verified.
+> **Verified Phase 4A.3 Baseline:** 35 passing backend `pytest` tests, `churn-rescue.min.js` at `1,744` bytes gzipped (`3,944` bytes raw), `pnpm lint` & `pnpm build` clean, Light-Shell Editorial `/` Homepage + 4-Persona Playground + `/api/demo/*` server proxy verified.
 
 ---
 
@@ -156,6 +156,13 @@ class SessionStartRequest(BaseModel):
 2. **No live Stripe mutations from public playground:** `/api/demo/resolve` MUST simulate the Stripe v17 execution response (`PAUSED`, `DISCOUNTED`, `DOWNGRADED`, `TRIAL_EXTENDED`, `CANCELLED`) using `sub_demo1234567890` (`^sub_[a-zA-Z0-9]+$`) and fire best-effort `/expire` cleanup on FastAPI so public visitors cannot mutate shared Stripe Sandbox customers.
 3. **Embed isolation & theme boundary:** `frontend/src/lib/embed.ts` and `frontend/src/app/embed/page.tsx` MUST remain untouched in behavior and matte-dark appearance. Scope the light-mode page canvas (`#fafafa`) strictly to the `/` homepage wrapper rather than mutating `/embed` root dark backgrounds.
 4. **Locked Light-Shell + Dark-Focal UI system:** Pure neutral `zinc` scale (no mixing `slate`/`gray`/`stone`): `#fafafa` canvas, `#ffffff` cards with `1px` `#e4e4e7` borders and subtle hairline shadows (`0 1px 2px rgba(0,0,0,0.04)`), `#f4f4f5` bezel framing the matte `#0a0a0a` `<ChurnModal>`, dark `#0c0c0e` Engine Inspector and `index.html` code card, solid ink-black primary CTAs (`bg-zinc-950 text-white`), and calm revenue-preservation B2B copy (no AI hype, zero purple/neon gradients, zero fake customer logos or invented metrics).
+
+### Phase 4A.4 Per-Tenant Offer Policy & Anti-Misqualification Guardrails (NON-NEGOTIABLE)
+
+1. **Explicit per-tenant `offer_policy` (`JSONB`):** Every `Tenant` record stores a strict `TenantOfferPolicy` (`allowed_intents`, `allow_alternative_offer`, `pause.max_months`, `discount.max_percent`, `discount.max_months`, `trial_extension.min_days`, `trial_extension.max_days`). Default policy preserves existing V1 behavior (`OFFER_PAUSE`, `OFFER_DISCOUNT`, `OFFER_DOWNSELL`, `OFFER_TRIAL_EXTENSION` enabled) for backward compatibility, while custom tenant policies strictly restrict enabled offers and ceilings.
+2. **Strict cross-tenant session isolation:** Every session lookup (`/message`, `/resolve`, `/expire`) MUST filter by BOTH `ChurnSession.id == session_id` AND `ChurnSession.tenant_id == current_tenant.id` (returning `404` on cross-tenant access).
+3. **Decoupled Reason Classification + Deterministic Offer Routing:** Gemini classifies the subscriber's factual `churn_reason` (`TEMPORARY_BREAK`, `LOW_USAGE`, `PRICE_OBJECTION`, `SETUP_BLOCKER`, `HARD_CANCEL`, `AMBIGUOUS`) with a dynamic `response_schema` constrained to `tenant`'s enabled offers, and a deterministic Python policy router maps `(churn_reason, telemetry, tenant.offer_policy)` to the exact `IntentClassification` (enforcing `confidence >= 0.75` ambiguity gating, `days_inactive > 14` discount prohibition, tenant numeric caps, and safe `ai_message` alignment whenever Python overrides an offer).
+4. **Turn-1 policy alignment:** `telemetry.build_opening_message` only triggers the `usage_note` opening if `OFFER_DOWNSELL` is enabled for the tenant (with `lite_price_id` configured), and only triggers the `trialing` opening if `OFFER_TRIAL_EXTENSION` is enabled.
 
 ---
 

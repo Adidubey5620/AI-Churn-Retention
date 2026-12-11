@@ -1,7 +1,7 @@
 # 03 — Implementation Plan
 
 > **Product:** Churn-Rescue MVP
-> **Version:** 1.5 (Phase 4A.2 Closed — Phase 4A.3 Homepage & Playground Next)
+> **Version:** 1.6 (Phase 4A.3 Closed — Phase 4A.4 Per-Tenant Offer Policy Next)
 > **Last Updated:** 2026-12-11
 
 ---
@@ -294,21 +294,32 @@ Phase 1                    Phase 2                    Phase 3
 
 ---
 
-## Phase 4A.3: Light-Shell Homepage & Interactive Playground (`/`) [ ] NEXT
+## Phase 4A.3: Light-Shell Homepage & Interactive Playground (`/`) [x] COMPLETE
 
 **Goal:** Deliver an editorial light-shell landing page at `/` featuring a live 4-persona interactive playground backed by server-only Next.js demo proxy routes (no browser API key exposure, zero live Stripe mutations).
 
-### Part 1: Server-Side Demo Proxy & Modal Adapter [ ]
+### Part 1: Server-Side Demo Proxy & Modal Adapter [x]
 
-- [ ] **Step 4A.3.1 — Server Demo Proxy Routes (`frontend/src/lib/demo-proxy.ts` & `src/app/api/demo/*`):** Create shared server helper + 4 App Router Route Handlers (`/api/demo/start`, `/api/demo/message`, `/api/demo/expire`, `/api/demo/resolve`) forwarding `X-Api-Key` (`DEMO_TENANT_API_KEY`) and `Origin` (`DEMO_ALLOWED_ORIGIN`) to `BACKEND_API_URL` (returning `503` if unconfigured); `/api/demo/resolve` simulates Stripe v17 outcomes with `sub_demo1234567890` and fires best-effort `/expire` cleanup. Update `frontend/.env.example`.
-- [ ] **Step 4A.3.2 — Client Transport & Stripe Payload Preview (`src/lib/api-client.ts`, `src/lib/stripe-preview.ts`):** Add typed playground client functions targeting `/api/demo/*` and a pure helper generating realistic Stripe v17 API payload previews from the active `IntentClassification`.
-- [ ] **Step 4A.3.3 — Modal Adapter Props (`ChurnModal.tsx`):** Add optional `transport?: "direct" | "playground"`, `onLifecycleEvent`, and `externalPrompt` props to `ChurnModal.tsx` while keeping `/embed` and `embed.ts` behavior completely unchanged.
+- [x] **Step 4A.3.1 — Server Demo Proxy Routes (`frontend/src/lib/demo-proxy.ts` & `src/app/api/demo/*`):** Create shared server helper + 4 App Router Route Handlers (`/api/demo/start`, `/api/demo/message`, `/api/demo/expire`, `/api/demo/resolve`) forwarding `X-Api-Key` (`DEMO_TENANT_API_KEY`) and `Origin` (`DEMO_ALLOWED_ORIGIN`) to `BACKEND_API_URL` (returning `503` if unconfigured); `/api/demo/resolve` simulates Stripe v17 outcomes with `sub_demo1234567890` and fires best-effort `/expire` cleanup. Update `frontend/.env.example`.
+- [x] **Step 4A.3.2 — Client Transport & Stripe Payload Preview (`src/lib/api-client.ts`, `src/lib/stripe-preview.ts`):** Add typed playground client functions targeting `/api/demo/*` and a pure helper generating realistic Stripe v17 API payload previews from the active `IntentClassification`.
+- [x] **Step 4A.3.3 — Modal Adapter Props (`ChurnModal.tsx`):** Add optional `transport?: "embed" | "playground"`, `onLifecycleEvent`, `externalPrompt`, and `onResetRequest` props to `ChurnModal.tsx` while keeping `/embed` and `embed.ts` behavior completely unchanged.
 
-### Part 2: Light-Shell Homepage & 4-Persona Playground UI [ ]
+### Part 2: Light-Shell Homepage & 4-Persona Playground UI [x]
 
-- [ ] **Step 4A.3.4 — Personas & Playground Grid (`src/lib/personas.ts` & `src/components/Playground/PlaygroundSection.tsx`):** Implement the 4 subscriber personas (`cus_DemoPlayground01`), 12-column `#playground` (Left 7 cols: 2×2 pure-white persona cards + dark `#0c0c0e` tabbed `Engine Status | Live Telemetry JSON | Stripe v17 API Payload` inspector; Right 5 cols: `#f4f4f5` bezel framing matte `#0a0a0a` `<ChurnModal transport="playground" />`).
-- [ ] **Step 4A.3.5 — Editorial `/` Homepage (`src/app/page.tsx` & `CodeSnippetCard.tsx`):** Assemble the 4-section `#fafafa` homepage: compact calm-copy Hero (4 monospace spec pills + 2 CTAs), `#playground`, 3-column pure-white `#architecture` strip (`divide-zinc-200`), and `#integrate` dark `#0c0c0e` `index.html` snippet card with Copy button + minimal footer linking to `/test-host.html`.
-- [ ] **Step 4A.3.6 — Frontend Gate:** Run `pnpm lint` and `pnpm build` in `frontend/` with `0` errors, `0` warnings, and confirm `public/churn-rescue.min.js` stays under `15` KB gzipped.
+- [x] **Step 4A.3.4 — Personas & Playground Grid (`src/lib/personas.ts` & `src/components/Playground/PlaygroundSection.tsx`):** Implement the 4 subscriber personas (`cus_DemoPlayground01`), 12-column `#playground` (Left 7 cols: 2×2 pure-white persona cards + dark `#0c0c0e` tabbed `Engine Status | Live Telemetry JSON | Stripe v17 API Payload` inspector; Right 5 cols: `#f4f4f5` bezel framing matte `#0a0a0a` `<ChurnModal transport="playground" />`).
+- [x] **Step 4A.3.5 — Editorial `/` Homepage (`src/app/page.tsx` & `CodeSnippetCard.tsx`):** Assemble the 4-section `#fafafa` homepage: compact calm-copy Hero (4 monospace spec pills + 2 CTAs), `#playground`, 3-column pure-white `#architecture` strip (`divide-zinc-200`), and `#integrate` dark `#0c0c0e` `index.html` snippet card with Copy button + minimal footer linking to `/test-host.html`.
+- [x] **Step 4A.3.6 — Frontend Gate:** Run `pnpm lint` and `pnpm build` in `frontend/` with `0` errors, `0` warnings, and confirm `public/churn-rescue.min.js` stays under `15` KB gzipped.
+
+---
+
+## Phase 4A.4: Per-Tenant Offer Policy Isolation & Deterministic Offer Router [x] COMPLETE
+
+**Goal:** Enforce strict per-tenant retention offer allowlists/caps via `tenants.offer_policy` JSONB, guarantee cross-tenant `ChurnSession` isolation, and decouple factual Gemini `churn_reason` classification from deterministic Python offer routing.
+
+- [x] **Step 4A.4.1 — Alembic `offer_policy` Migration (`models/tenant.py`, `alembic/versions/`, `seed_dev.py`):** Add `offer_policy` (`JSONB`, non-null with V1 backward-compatible default policy) to `Tenant`, generate and apply the Alembic migration, and ensure `seed_dev.py` populates a valid default policy.
+- [x] **Step 4A.4.2 — Strict `TenantOfferPolicy` Schema & Cross-Tenant Scoping (`schemas/policy.py` / `schemas/session.py`, `api/session.py`):** Define strict Pydantic `TenantOfferPolicy` (`allowed_intents`, `allow_alternative_offer`, pause/discount/trial numeric bounds) and enforce `ChurnSession.id == session_id` + `ChurnSession.tenant_id == current_tenant.id` across `/message`, `/resolve`, and `/expire` (returning `404` on cross-tenant access).
+- [x] **Step 4A.4.3 — Decoupled `churn_reason`, Deterministic Policy Router & Turn-1 Alignment (`services/gemini.py`, `services/telemetry.py`, `api/session.py`):** Constrain Gemini's dynamic `response_schema` to the tenant's enabled offers + factual `churn_reason`, route `(churn_reason, telemetry, tenant.offer_policy)` deterministically in Python with `confidence >= 0.75` ambiguity gating, `days_inactive > 14` discount prohibition, cap enforcement, safe `ai_message` override rewriting, and policy-gated Turn-1 greetings in `build_opening_message(...)`.
+- [x] **Step 4A.4.4 — Multi-Tenant Isolation & Policy Router `pytest` Gate:** Add backend tests verifying cross-tenant `404` isolation, disabled offer filtering, cap clamping, ambiguity deferral (`< 0.75` / `AMBIGUOUS`), `days_inactive > 14` no-discount enforcement, override copy safety, Turn-1 policy alignment, and full `uv run pytest -v` pass.
 
 ---
 

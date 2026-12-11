@@ -1,7 +1,7 @@
 # 02 — Architecture & Technical Decisions
 
 > **Product:** Churn-Rescue MVP
-> **Version:** 1.5 (Phase 4A.3 — Public Playground Proxy & Light-Shell UI)
+> **Version:** 1.6 (Phase 4A.4 — Per-Tenant Offer Policy & Deterministic Offer Router)
 > **Last Updated:** 2026-12-11
 
 ---
@@ -387,15 +387,22 @@ Return 1 Primary Offer and at most 1 optional `alternative_offer` (never 3+ offe
 ```
 
 > [!IMPORTANT]
-> **Server-Side Truth Override & Dual-Slot Sanitization (Phase 4A.1):**
-> - Run all deterministic overrides (`target_plan_name`, `float(tenant.lite_plan_price_usd)` cast for `ConfigDict(strict=True)`, `onboarding_url`, clamping `trial_extension_days` to `7..tenant.max_trial_extension_days`, `lite_price_id is None` fallback to `OFFER_PAUSE`/`OFFER_DISCOUNT`, and `days_inactive > 14` discount prohibition) on **BOTH** the primary classification slot and `alternative_offer` (`_sanitize_offer_slot(...)`).
-> - Deterministically drop `alternative_offer = None` if ANY of these 4 conditions hold after sanitization:
->   1. Primary `intent == "PROCESS_CANCEL"`,
->   2. `alternative_offer.intent == "PROCESS_CANCEL"`,
->   3. `days_inactive > 14` and `alternative_offer.intent == "OFFER_DISCOUNT"`, or
->   4. Primary `intent` and `alternative_offer.intent` match after server-side fallbacks/overrides.
+> **Per-Tenant `TenantOfferPolicy`, Reason Decoupling & Deterministic Router (Phase 4A.4):**
+> - **Explicit Policy Model (`TenantOfferPolicy`):** Every `Tenant` persists an `offer_policy` JSONB configuration defining `allowed_intents` (defaulting to `["OFFER_PAUSE", "OFFER_DISCOUNT", "OFFER_DOWNSELL", "OFFER_TRIAL_EXTENSION"]` for V1 backward compatibility), `allow_alternative_offer: bool = True`, `pause.max_months` (1..3), `discount.max_percent` (5..50) & `discount.max_months` (1..6), and `trial_extension.min_days` (7..30) & `trial_extension.max_days` (7..30).
+> - **Strict Cross-Tenant Isolation:** Every session endpoint (`POST /api/session/{session_id}/message`, `/resolve`, `/expire`) enforces `where(ChurnSession.id == session_id, ChurnSession.tenant_id == current_tenant.id)` and returns `404 Not Found` on cross-tenant access.
+> - **Decoupled `churn_reason` & Dynamic `response_schema`:** Gemini outputs a factual `churn_reason` (`TEMPORARY_BREAK`, `LOW_USAGE`, `PRICE_OBJECTION`, `SETUP_BLOCKER`, `HARD_CANCEL`, `AMBIGUOUS`) and `confidence` using a dynamic `response_schema` constrained to the tenant's currently enabled offers (`PROCESS_CANCEL` is always permitted).
+> - **Ambiguity Gating (`confidence >= 0.75`):** When `churn_reason == "AMBIGUOUS"` or `confidence < 0.75` (before the 5-exchange hard cap), Python defers classification (`ready_to_classify = False`) and asks a clarifying question rather than guessing a concession.
+> - **Deterministic `(churn_reason, telemetry, offer_policy)` Router Matrix:**
+>   - `TEMPORARY_BREAK` → Primary `OFFER_PAUSE` (capped to `policy.pause.max_months`); optional Alternative `OFFER_DOWNSELL` if enabled + `lite_price_id` configured + `policy.allow_alternative_offer`; falls back to `OFFER_DOWNSELL` / `PROCESS_CANCEL` if `OFFER_PAUSE` is disabled.
+>   - `LOW_USAGE` → Primary `OFFER_DOWNSELL` (if enabled + `lite_price_id` configured); optional Alternative `OFFER_PAUSE` if enabled + `days_inactive > 14`; falls back to `OFFER_PAUSE` (`days_inactive > 14`) or `OFFER_DISCOUNT` (`days_inactive <= 14`) if enabled, else `PROCESS_CANCEL`.
+>   - `PRICE_OBJECTION` → If `days_inactive > 14`, `OFFER_DISCOUNT` is **prohibited** (routes to `OFFER_DOWNSELL` or `OFFER_PAUSE` if enabled, else `PROCESS_CANCEL`); if active (`<= 14d`), Primary `OFFER_DISCOUNT` (capped to `policy.discount`) + optional Alternative `OFFER_DOWNSELL` if enabled, else `OFFER_DOWNSELL` -> `PROCESS_CANCEL`.
+>   - `SETUP_BLOCKER` → Primary `OFFER_TRIAL_EXTENSION` (clamped to `[policy.trial_extension.min_days, policy.trial_extension.max_days]` + `tenant.onboarding_url`, no alternative offer) if enabled; else `OFFER_PAUSE` if enabled -> `PROCESS_CANCEL`.
+>   - `HARD_CANCEL` → `PROCESS_CANCEL` only (never returns an alternative offer).
+> - **Safe Override Copy & Turn-1 Policy Alignment:** Whenever Python overrides or disables Gemini's proposed offer slot, `ai_message` is rewritten to match only the final server-routed offer(s). `telemetry.build_opening_message(...)` likewise checks `tenant.offer_policy`: it emits the `usage_note` opening only when `OFFER_DOWNSELL` is enabled (with `lite_price_id` configured) and emits the `trialing` opening only when `OFFER_TRIAL_EXTENSION` is enabled.
+> - **Server-Side Truth Override & Dual-Slot Sanitization (Phase 4A.1):**
+>   - Run all deterministic overrides (`target_plan_name`, `float(tenant.lite_plan_price_usd)` cast for `ConfigDict(strict=True)`, `onboarding_url`, clamping `trial_extension_days` to tenant bounds, `lite_price_id is None` fallback, and `days_inactive > 14` discount prohibition) on **BOTH** primary and `alternative_offer`, dropping `alternative_offer = None` when `policy.allow_alternative_offer` is `False` or on cancel/conflict/dedup conditions.
 
-### 3.2 Gemini Response Schema (for `response_schema` parameter)
+### 3.2 Gemini Response Schema (Dynamic per Tenant Policy)
 
 ```json
 {
@@ -409,10 +416,23 @@ Return 1 Primary Offer and at most 1 optional `alternative_offer` (never 3+ offe
       "type": "boolean",
       "description": "True if the AI has enough information to classify intent."
     },
+    "churn_reason": {
+      "type": "string",
+      "nullable": true,
+      "enum": [
+        "TEMPORARY_BREAK",
+        "LOW_USAGE",
+        "PRICE_OBJECTION",
+        "SETUP_BLOCKER",
+        "HARD_CANCEL",
+        "AMBIGUOUS"
+      ],
+      "description": "Factual subscriber cancellation reason classified independently of offer policy."
+    },
     "classification": {
       "type": "object",
       "nullable": true,
-      "description": "Only present when ready_to_classify is true.",
+      "description": "Only present when ready_to_classify is true; enum values dynamically filtered by tenant.offer_policy.",
       "properties": {
         "intent": {
           "type": "string",
@@ -799,6 +819,7 @@ CREATE TABLE tenants (
     lite_plan_price_usd       NUMERIC(10, 2),              -- Phase 4A: Monthly price for Lite tier
     onboarding_url            TEXT,                        -- Phase 4A: Setup guide / calendar link
     max_trial_extension_days  INTEGER NOT NULL DEFAULT 21, -- Phase 4A: Upper clamp for trial extension
+    offer_policy              JSONB NOT NULL DEFAULT '{}', -- Phase 4A.4: TenantOfferPolicy bounds & allowed intents
     created_at                TIMESTAMPTZ NOT NULL DEFAULT NOW(),
     updated_at                TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );

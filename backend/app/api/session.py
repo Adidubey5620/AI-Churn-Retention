@@ -21,6 +21,7 @@ from app.database import get_db
 from app.models.session import ChurnSession, SessionMessage
 from app.models.tenant import Tenant
 from app.schemas.intent import ChurnIntent
+from app.schemas.policy import TenantOfferPolicy
 from app.schemas.session import (
     ExpireResponse,
     MessageResponse,
@@ -134,11 +135,16 @@ async def start_session(
     days_inactive = telemetry["days_inactive"]
 
     # Deterministic Turn-1 greeting (zero Gemini latency; LLM starts on Turn 2 /message)
+    policy = TenantOfferPolicy.from_tenant(tenant)
+    allowed_intents = policy.effective_allowed_intents(
+        has_lite_price=bool(tenant.lite_price_id)
+    )
     ai_message = build_opening_message(
         subscription_tier=body.subscription_tier,
         subscription_status=body.subscription_status,
         days_inactive=days_inactive,
         custom_context=custom_ctx,
+        allowed_intents=allowed_intents,
     )
 
     # Persist the ChurnSession
@@ -242,6 +248,8 @@ async def send_message(
             conversation_history=history,
             force_classify=force_classify,
             tenant=tenant,
+            exchange_count=session.exchange_count or 0,
+            max_exchanges=MAX_EXCHANGES,
         )
     except GeminiFallbackError as exc:
         log.error("gemini_fallback_on_message", error=str(exc))
@@ -405,6 +413,20 @@ async def resolve_session(
             raise HTTPException(
                 status_code=status.HTTP_400_BAD_REQUEST,
                 detail="Selected offer was not offered in this session.",
+            )
+        policy = TenantOfferPolicy.from_tenant(tenant)
+        policy_allowed = policy.effective_allowed_intents(
+            has_lite_price=bool(tenant.lite_price_id)
+        )
+        if chosen_intent != ChurnIntent.PROCESS_CANCEL and chosen_intent not in policy_allowed:
+            log.warning(
+                "resolve_offer_disallowed_by_tenant_policy",
+                chosen_intent=chosen_intent.value,
+                policy_allowed=[i.value for i in policy_allowed],
+            )
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Selected offer is not enabled for this tenant.",
             )
         chosen_action = offered_actions.get(chosen_intent, {})
     else:

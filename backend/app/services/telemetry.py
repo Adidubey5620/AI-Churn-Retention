@@ -7,8 +7,11 @@ the Gemini system prompt.
 
 from __future__ import annotations
 
+from collections.abc import Collection
 from datetime import date, datetime, timezone
 from typing import TYPE_CHECKING
+
+from app.schemas.intent import ChurnIntent
 
 if TYPE_CHECKING:
     from app.models.tenant import Tenant
@@ -29,16 +32,23 @@ def build_opening_message(
     subscription_status: str | None = None,
     days_inactive: int | None = None,
     custom_context: dict[str, str] | None = None,
+    allowed_intents: Collection[ChurnIntent] | None = None,
 ) -> str:
     """Generate the deterministic Turn-1 greeting (no LLM call; mirrored in frontend)."""
-    if (subscription_status or "").strip().lower() == "trialing":
+    if (subscription_status or "").strip().lower() == "trialing" and (
+        allowed_intents is None or ChurnIntent.OFFER_TRIAL_EXTENSION in allowed_intents
+    ):
         return (
             "I noticed you're still on your trial—did you run into a setup "
             "blocker, or do you just need a bit more time to evaluate?"
         )
 
     usage_note = (custom_context or {}).get("usage_note")
-    if isinstance(usage_note, str) and usage_note.strip():
+    if (
+        isinstance(usage_note, str)
+        and usage_note.strip()
+        and (allowed_intents is None or ChurnIntent.OFFER_DOWNSELL in allowed_intents)
+    ):
         return (
             "I noticed you're only using part of your current plan—are you "
             "looking to cut down unused capacity, or did something else change?"
