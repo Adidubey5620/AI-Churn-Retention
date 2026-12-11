@@ -75,3 +75,10 @@ alembic.ini.local
 *~
 .DS_Store
 Thumbs.db
+
+# --- Internal Engineering Docs (Excluded from GitHub) ---
+AGENTS.md
+docs/01_PRODUCT_REQUIREMENTS.md
+docs/02_ARCHITECTURE_AND_DECISIONS.md
+docs/03_IMPLEMENTATION_PLAN.md
+
