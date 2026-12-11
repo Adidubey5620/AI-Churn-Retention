@@ -191,3 +191,49 @@ export interface EmbedToParentMessage {
   outcome?: ResolveOutcome | undefined;
   sessionId?: string | undefined;
 }
+
+// ---------------------------------------------------------------------------
+// Public Homepage Playground Types
+// ---------------------------------------------------------------------------
+export type ChurnModalTransport = "embed" | "playground";
+
+export interface DemoResolveRequest {
+  user_decision: UserDecision;
+  selected_intent?: ChurnIntent;
+  suggested_action?: SuggestedAction | null | undefined;
+}
+
+export type PlaygroundLifecycleEvent =
+  | {
+      type: "TURN_1_RENDERED";
+      openingMessage: string;
+      latencyMs: 0;
+    }
+  | {
+      type: "SESSION_STARTED";
+      sessionId: string;
+      latencyMs: number;
+    }
+  | {
+      type: "MESSAGE_SENT";
+      userMessage: string;
+    }
+  | {
+      type: "MESSAGE_RECEIVED";
+      intentClassified: boolean;
+      classification: IntentClassification | null;
+      exchangeCount: number;
+      latencyMs: number;
+    }
+  | {
+      type: "OFFER_RESOLVED";
+      decision: UserDecision;
+      selectedIntent: ChurnIntent;
+      resolveResponse: ResolveResponse;
+      stripeSnippet: string;
+      latencyMs: number;
+    }
+  | {
+      type: "SESSION_ERROR";
+      message: string;
+    };

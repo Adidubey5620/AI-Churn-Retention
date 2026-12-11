@@ -1,8 +1,8 @@
 # 03 — Implementation Plan
 
 > **Product:** Churn-Rescue MVP
-> **Version:** 1.3 (Phase 4A Closed — Phase 4A.1 Bounded Multi-Offer Next)
-> **Last Updated:** 2026-12-10
+> **Version:** 1.5 (Phase 4A.2 Closed — Phase 4A.3 Homepage & Playground Next)
+> **Last Updated:** 2026-12-11
 
 ---
 
@@ -257,6 +257,8 @@ Phase 1                    Phase 2                    Phase 3
 
 **Goal:** Enable Gemini to return 1 Primary Offer plus at most 1 bounded `AlternativeOffer` (e.g. finished project → Pause primary + Lite Downsell alternative), validated end-to-end without requiring any DB migration.
 
+**Status:** Complete (`32` passing backend `pytest` tests, `churn-rescue.min.js` at `1,463` bytes gzipped / `3,144` bytes raw, `pnpm lint` & `pnpm build` clean).
+
 ### Part 1: Backend + `pytest` [x]
 
 - [x] **Step 4A.1.1 — Multi-Offer Schemas:** Add `AlternativeOffer` (`intent`, `suggested_action`) and `alternative_offer: AlternativeOffer | None = None` on `IntentClassification` (`schemas/session.py`), and add optional `selected_intent: ChurnIntent | None = None` on `ResolveRequest`.
@@ -270,6 +272,43 @@ Phase 1                    Phase 2                    Phase 3
 - [x] **Step 4A.1.6 — Bounded Offer Stack UI (`OfferCard.tsx` & `ChurnModal.tsx`):** Render 1 Primary offer card + compact optional Alternative offer card with per-button loading spinner (`loadingAction`) and ONE shared `"No thanks, cancel subscription"` action; support `409` `"Back"` recovery returning to the offer stack so the subscriber can accept the alternative offer.
 - [x] **Step 4A.1.7 — Host Simulator Preset Cleanup (`public/test-host.html`):** Ensure all presets cleanly reset sticky `customContext` and `subscriptionStatus` when switching scenarios.
 - [x] **Step 4A.1.8 — Frontend Gate:** Run `pnpm lint` and `pnpm build` (rebuilding `churn-rescue.min.js` < 15 KB gzipped) with 0 errors and 0 warnings.
+
+---
+
+## Phase 4A.2: Instant Turn-1 Latency Upgrade [x] COMPLETE
+
+**Goal:** Eliminate Turn-1 modal wait time via deterministic `/start` greetings (no Gemini call on `/start`), optimistic Turn-1 rendering with `startPromiseRef` concurrency safety, and hidden `/embed` iframe pre-warming without ghost sessions.
+
+### Part 1: Backend + `pytest` [x]
+
+- [x] **Step 4A.2.1 — Deterministic Turn-1 Greeting (`app/services/telemetry.py`):** Implement `build_opening_message(...)` following the locked 4-branch priority order (`trialing`, trimmed `custom_context.usage_note`, `days_inactive > 14`, default `{plan_label}` fallback).
+- [x] **Step 4A.2.2 — Gemini-Free `/start` (`app/api/session.py`):** Replace the Gemini call in `POST /api/session/start` with `build_opening_message(...)`, keeping `ChurnSession` persistence, `SessionMessage` opening row insertion, and `SessionStartResponse` unchanged.
+- [x] **Step 4A.2.3 — Turn-1 Backend `pytest` Gate:** Add unit + `/start` route tests covering all 4 copy branches and asserting `call_gemini` / `_client.models.generate_content` is called `0` times during `POST /api/session/start`.
+
+### Part 2: Frontend + `embed.ts` [x]
+
+- [x] **Step 4A.2.4 — Shared Turn-1 Helper (`frontend/src/lib/opening-message.ts`):** Implement the 1-to-1 TypeScript mirror of `build_opening_message(...)` (strict TypeScript, zero `any`).
+- [x] **Step 4A.2.5 — Optimistic `ChurnModal.tsx`:** Render the deterministic Turn-1 greeting and Turn-1 quick-reply chips immediately on `CHURN_RESCUE_INIT`; fire `/start` in the background tracked by `startPromiseRef`, queue fast Turn-1 replies onto `startPromiseRef`, handle `/start` failures (e.g. `403`) cleanly without sending `/message`, and fire background `/expire` if dismissed before `/start` finishes.
+- [x] **Step 4A.2.6 — Hidden Pre-Warmed Iframe & Clean Reopen (`frontend/src/lib/embed.ts` & `/embed`):** Pre-warm hidden `<iframe src="${modalOrigin}/embed">` on `init()` (no query params, zero `/start` calls until `open()`), track `CHURN_RESCUE_READY` ahead of `open()`, and send clean resettable `CHURN_RESCUE_INIT` envelopes on repeated opens.
+- [x] **Step 4A.2.7 — Frontend Gate:** Run `pnpm lint` and `pnpm build` in `frontend/`, verifying `0` errors, `0` warnings, and `public/churn-rescue.min.js` stays under `15` KB gzipped.
+
+---
+
+## Phase 4A.3: Light-Shell Homepage & Interactive Playground (`/`) [ ] NEXT
+
+**Goal:** Deliver an editorial light-shell landing page at `/` featuring a live 4-persona interactive playground backed by server-only Next.js demo proxy routes (no browser API key exposure, zero live Stripe mutations).
+
+### Part 1: Server-Side Demo Proxy & Modal Adapter [ ]
+
+- [ ] **Step 4A.3.1 — Server Demo Proxy Routes (`frontend/src/lib/demo-proxy.ts` & `src/app/api/demo/*`):** Create shared server helper + 4 App Router Route Handlers (`/api/demo/start`, `/api/demo/message`, `/api/demo/expire`, `/api/demo/resolve`) forwarding `X-Api-Key` (`DEMO_TENANT_API_KEY`) and `Origin` (`DEMO_ALLOWED_ORIGIN`) to `BACKEND_API_URL` (returning `503` if unconfigured); `/api/demo/resolve` simulates Stripe v17 outcomes with `sub_demo1234567890` and fires best-effort `/expire` cleanup. Update `frontend/.env.example`.
+- [ ] **Step 4A.3.2 — Client Transport & Stripe Payload Preview (`src/lib/api-client.ts`, `src/lib/stripe-preview.ts`):** Add typed playground client functions targeting `/api/demo/*` and a pure helper generating realistic Stripe v17 API payload previews from the active `IntentClassification`.
+- [ ] **Step 4A.3.3 — Modal Adapter Props (`ChurnModal.tsx`):** Add optional `transport?: "direct" | "playground"`, `onLifecycleEvent`, and `externalPrompt` props to `ChurnModal.tsx` while keeping `/embed` and `embed.ts` behavior completely unchanged.
+
+### Part 2: Light-Shell Homepage & 4-Persona Playground UI [ ]
+
+- [ ] **Step 4A.3.4 — Personas & Playground Grid (`src/lib/personas.ts` & `src/components/Playground/PlaygroundSection.tsx`):** Implement the 4 subscriber personas (`cus_DemoPlayground01`), 12-column `#playground` (Left 7 cols: 2×2 pure-white persona cards + dark `#0c0c0e` tabbed `Engine Status | Live Telemetry JSON | Stripe v17 API Payload` inspector; Right 5 cols: `#f4f4f5` bezel framing matte `#0a0a0a` `<ChurnModal transport="playground" />`).
+- [ ] **Step 4A.3.5 — Editorial `/` Homepage (`src/app/page.tsx` & `CodeSnippetCard.tsx`):** Assemble the 4-section `#fafafa` homepage: compact calm-copy Hero (4 monospace spec pills + 2 CTAs), `#playground`, 3-column pure-white `#architecture` strip (`divide-zinc-200`), and `#integrate` dark `#0c0c0e` `index.html` snippet card with Copy button + minimal footer linking to `/test-host.html`.
+- [ ] **Step 4A.3.6 — Frontend Gate:** Run `pnpm lint` and `pnpm build` in `frontend/` with `0` errors, `0` warnings, and confirm `public/churn-rescue.min.js` stays under `15` KB gzipped.
 
 ---
 

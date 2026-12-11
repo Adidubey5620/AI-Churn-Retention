@@ -1,10 +1,10 @@
 # AGENTS.md — Churn-Rescue MVP Engineering Standards
 
 > **Project:** Churn-Rescue MVP (B2B SaaS)
-> **Last Updated:** 2026-12-10
-> **Status:** Phase 4A Complete — Ready for Phase 4A.1 (Bounded Multi-Offer Engine)
+> **Last Updated:** 2026-12-11
+> **Status:** Phase 4A.2 Complete — Ready for Phase 4A.3 (Homepage & Interactive Playground)
 >
-> **Verified Phase 4A Baseline:** 27 passing backend `pytest` tests, `churn-rescue.min.js` at `1,463` bytes gzipped (`3,144` bytes raw), `pnpm lint` & `pnpm build` clean, and 5-intent Stripe v17 async + Next.js `Inter` (`520px × 720px`) modal verified.
+> **Verified Phase 4A.2 Baseline:** 35 passing backend `pytest` tests, `churn-rescue.min.js` at `1,744` bytes gzipped (`3,944` bytes raw), `pnpm lint` & `pnpm build` clean, Instant Turn-1 & pre-warmed embed verified.
 
 ---
 
@@ -138,6 +138,24 @@ class SessionStartRequest(BaseModel):
 2. **Dual-slot server sanitization:** Run `Tenant` DB truth overrides (`Decimal` → `float` cast), `lite_price_id is None` fallback, `trial_extension_days` clamping, and `days_inactive > 14` no-discount enforcement on BOTH primary and `alternative_offer`; drop `alternative_offer` (`None`) if primary or alternative is `PROCESS_CANCEL`, if `days_inactive > 14` and alternative is `OFFER_DISCOUNT`, or if both slots share the same intent after overrides.
 3. **Anti-tampering `/resolve` check:** `ResolveRequest.selected_intent` (optional, defaults to primary `session.intent`) MUST match either the stored server-sanitized primary offer or `alternative_offer` in `session_messages.gemini_raw`; reject tampered values with HTTP `400 Bad Request` without calling Stripe.
 4. **Subscriber copy rule:** Ban internal SaaS jargon (`"downsell"`, `"churn"`, `"retention offer"`, `"telemetry"`) from `ai_message`, and ensure `ai_message` only mentions offers actually present in `classification`.
+
+### Phase 4A.2 Turn-1 Performance Guardrails (NON-NEGOTIABLE)
+
+1. **No Gemini on `/start`:** `POST /api/session/start` MUST generate the Turn-1 opening message deterministically in Python (`build_opening_message`) without calling Gemini; Gemini runs starting at Turn 2 (`POST /api/session/{id}/message`).
+2. **Zero ghost sessions on pre-warm:** `embed.ts` pre-warms the hidden `/embed` iframe on `init()` (keeping `src` strictly `.../embed` with zero query params, hidden with `visibility: hidden; opacity: 0; pointer-events: none; aria-hidden="true"`, and toggling `visibility: visible` on `open()` so keyboard `Tab` focus cannot enter the closed iframe), but MUST NOT trigger `POST /api/session/start` until `open()` fires `CHURN_RESCUE_INIT`.
+3. **Optimistic safety:** `ChurnModal.tsx` renders the matching deterministic Turn-1 greeting and quick-reply chips immediately while `/start` runs in the background; fast clicks await `startPromiseRef`, `/start` failures (e.g. `403`) immediately flip to the error state and block `/message`, and early dismissal before `/start` resolves expires the newly minted `session_id` in the background.
+4. **Shared deterministic Turn-1 copy contract:** Evaluated in strict priority order on both backend (`telemetry.build_opening_message`) and frontend (`opening-message.ts`) using only fields present in both `ChurnRescueInitConfig` and `SessionStartRequest` (with `days_inactive` computed using UTC calendar-day math `today_utc - last_active_date`, clamped `>= 0`, on both sides to prevent timezone off-by-one drift):
+   1. `subscription_status == "trialing"` → `"I noticed you're still on your trial—did you run into a setup blocker, or do you just need a bit more time to evaluate?"`
+   2. Non-empty trimmed `custom_context.usage_note` → `"I noticed you're only using part of your current plan—are you looking to cut down unused capacity, or did something else change?"`
+   3. `days_inactive is not None and days_inactive > 14` → `"I noticed you haven't logged in for a few weeks—are you wrapping up a project, taking a break, or running into something we can help with?"`
+   4. Default active user → `"Before you cancel your {plan_label}, what's the main reason it's no longer working for you?"` (`{plan_label}` = trimmed `subscription_tier` if non-empty, else `"subscription"`).
+
+### Phase 4A.3 Public Playground & UI Guardrails (NON-NEGOTIABLE)
+
+1. **Server-only demo credentials:** The public `/` playground MUST call Next.js App Router Route Handlers (`/api/demo/start`, `/api/demo/message`, `/api/demo/expire`, `/api/demo/resolve`) reading `BACKEND_API_URL`, `DEMO_TENANT_API_KEY`, and `DEMO_ALLOWED_ORIGIN` strictly on the server — NEVER expose a tenant API key in `NEXT_PUBLIC_*` or browser JS.
+2. **No live Stripe mutations from public playground:** `/api/demo/resolve` MUST simulate the Stripe v17 execution response (`PAUSED`, `DISCOUNTED`, `DOWNGRADED`, `TRIAL_EXTENDED`, `CANCELLED`) using `sub_demo1234567890` (`^sub_[a-zA-Z0-9]+$`) and fire best-effort `/expire` cleanup on FastAPI so public visitors cannot mutate shared Stripe Sandbox customers.
+3. **Embed isolation & theme boundary:** `frontend/src/lib/embed.ts` and `frontend/src/app/embed/page.tsx` MUST remain untouched in behavior and matte-dark appearance. Scope the light-mode page canvas (`#fafafa`) strictly to the `/` homepage wrapper rather than mutating `/embed` root dark backgrounds.
+4. **Locked Light-Shell + Dark-Focal UI system:** Pure neutral `zinc` scale (no mixing `slate`/`gray`/`stone`): `#fafafa` canvas, `#ffffff` cards with `1px` `#e4e4e7` borders and subtle hairline shadows (`0 1px 2px rgba(0,0,0,0.04)`), `#f4f4f5` bezel framing the matte `#0a0a0a` `<ChurnModal>`, dark `#0c0c0e` Engine Inspector and `index.html` code card, solid ink-black primary CTAs (`bg-zinc-950 text-white`), and calm revenue-preservation B2B copy (no AI hype, zero purple/neon gradients, zero fake customer logos or invented metrics).
 
 ---
 

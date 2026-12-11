@@ -1,7 +1,7 @@
 # 01 — Product Requirements Document
 
 > **Product:** Churn-Rescue MVP
-> **Version:** 1.3 (Phase 4A.1 — Bounded Multi-Offer Support)
+> **Version:** 1.4 (Phase 4A.2 — Instant Turn-1 Open)
 > **Last Updated:** 2026-12-10
 
 ---
@@ -63,22 +63,27 @@ Traditional SaaS cancellation flows use static radio buttons ("Too expensive", "
 │  │ → Dark-mode chat modal slides up                 │                   │
 │  └──────────────────────┬──────────────────────────┘                    │
 │                         │                                               │
-│  Step 2: TELEMETRY INJECTION                                            │
+│  Step 2: INSTANT TURN-1 GREETING + BACKGROUND SESSION START             │
 │  ┌──────────────────────▼──────────────────────────┐                    │
-│  │ Snippet sends POST /api/session/start with:      │                   │
-│  │ {                                                │                   │
-│  │   "stripe_customer_id": "cus_abc123",            │                   │
-│  │   "subscription_tier": "pro",                    │                   │
-│  │   "last_active_date": "2026-10-01",              │                   │
-│  │   "monthly_spend_usd": 49.00,                    │                   │
-│  │   "custom_context": { "seats": "5" }             │                   │
-│  │ }                                                │                   │
-│  │ → Backend creates a ChurnSession in Neon         │                   │
-│  │ → Gemini generates a contextual opening question │                   │
-│  │ → Returns session_id + AI's first message        │                   │
+│  │ Modal opens immediately (zero blocking loader)  │                    │
+│  │ with deterministic telemetry-aware Turn-1       │                    │
+│  │ greeting + Turn-1 quick-reply chips.            │                    │
+│  │                                                 │                    │
+│  │ Simultaneously in background:                   │                    │
+│  │ Snippet/Modal sends POST /api/session/start:    │                    │
+│  │ {                                               │                    │
+│  │   "stripe_customer_id": "cus_abc123",           │                    │
+│  │   "subscription_tier": "pro",                   │                    │
+│  │   "subscription_status": "active",              │                    │
+│  │   "last_active_date": "2026-10-01",             │                    │
+│  │   "monthly_spend_usd": 49.00,                   │                    │
+│  │   "custom_context": { "seats": "5" }            │                    │
+│  │ }                                               │                    │
+│  │ → Backend creates ChurnSession in Neon          │                    │
+│  │ → Deterministic Turn-1 ai_message (no Gemini)   │                    │
 │  └──────────────────────┬──────────────────────────┘                    │
 │                         │                                               │
-│  Step 3: CONVERSATION (1-3 exchanges max)                               │
+│  Step 3: CONVERSATION (Gemini LLM runs Turn 2+)                         │
 │  ┌──────────────────────▼──────────────────────────┐                    │
 │  │ User types their reason in the chat modal        │                   │
 │  │ → POST /api/session/{id}/message                 │                   │
@@ -171,9 +176,9 @@ Traditional SaaS cancellation flows use static radio buttons ("Too expensive", "
 
 | ID     | Requirement                                                                                          |
 | ------ | ---------------------------------------------------------------------------------------------------  |
-| FR-3.1 | The opening message is dynamically generated based on telemetry (not a static template).             |
-| FR-3.2 | If `last_active_date` > 14 days ago → Gemini asks about onboarding/setup difficulty.                 |
-| FR-3.3 | If `last_active_date` ≤ 7 days ago → Gemini asks about competitor switching or feature gaps.         |
+| FR-3.1 | Turn-1 opening message is rendered immediately via deterministic telemetry-aware copy (no blocking `"Starting conversation..."` wait screen; matches backend `POST /api/session/start` verbatim). |
+| FR-3.2 | Priority telemetry branches on Turn 1: `trialing` → setup/evaluation check; `custom_context.usage_note` → unused capacity check; `last_active_date` > 14 days ago → pause/break check; default active → primary reason check. |
+| FR-3.3 | LLM inference (Gemini) begins on Turn 2 (`POST /api/session/{id}/message`) once the subscriber replies via free text or Turn-1 quick-reply chips. |
 | FR-3.4 | User messages are capped at 2000 characters.                                                         |
 | FR-3.5 | Gemini must classify intent within 1-3 exchanges. No open-ended conversations.                       |
 
@@ -215,7 +220,9 @@ When classifying, Gemini MUST return **1 Primary Offer** and **at most 1 optiona
 
 | Phase     | Deliverable                                                      | Status   |
 | --------- | ---------------------------------------------------------------- | -------- |
-| Phase 4A  | **Offer 2 (Secret Lite Tier Downsell)** & **Offer 3 (Free Time-Reset + Setup Trial Extension)** | Active Next |
+| Phase 4A  | **Offer 2 (Secret Lite Tier Downsell)** & **Offer 3 (Free Time-Reset + Setup Trial Extension)** | Complete |
+| Phase 4A.1 | **Bounded Multi-Offer Engine** (Primary + optional Alternative offer) | Complete |
+| Phase 4A.2 | **Instant Turn-1 Latency Upgrade** (Deterministic `/start` + pre-warmed iframe) | Active Next |
 | Phase 4B  | **Offer 4 (SLA Credit + pgvector RAG)** & **Offer 5 (Feature Unlock Webhook)** | Deferred |
 | Phase 4C  | **90-day commission webhook ledger** (`invoice.payment_succeeded`) | Deferred |
 
@@ -225,8 +232,8 @@ When classifying, Gemini MUST return **1 Primary Offer** and **at most 1 optiona
 
 | Category        | Requirement                                                           |
 | --------------- | --------------------------------------------------------------------- |
-| **Latency**     | Session start (incl. Gemini call) must respond in < 4 seconds.        |
-| **Latency**     | Message exchange must respond in < 3 seconds.                         |
+| **Latency**     | Modal open + Turn-1 greeting + quick-reply chips render instantaneously (< 100ms perceived, pre-warmed iframe, zero blocking LLM call on `/start`). |
+| **Latency**     | `POST /api/session/start` (Neon write + deterministic greeting) responds in < 500ms; Turn 2+ Gemini message exchange responds in < 3 seconds. |
 | **Availability**| If Gemini API is down, return a graceful static fallback message.     |
 | **Availability**| If Stripe API is down, log the action and queue it for manual retry.  |
 | **Security**    | All traffic over HTTPS. Tenant API keys hashed with bcrypt.           |

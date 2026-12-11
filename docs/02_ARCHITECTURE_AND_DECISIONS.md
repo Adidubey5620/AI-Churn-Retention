@@ -1,8 +1,8 @@
 # 02 — Architecture & Technical Decisions
 
 > **Product:** Churn-Rescue MVP
-> **Version:** 1.3 (Phase 4A.1 — Bounded Multi-Offer Contracts)
-> **Last Updated:** 2026-12-10
+> **Version:** 1.5 (Phase 4A.3 — Public Playground Proxy & Light-Shell UI)
+> **Last Updated:** 2026-12-11
 
 ---
 
@@ -106,12 +106,24 @@ interface SessionStartRequest {
 }
 ```
 
-**Response (200 OK):**
+**Response (201 Created):**
+
+> [!NOTE]
+> **Deterministic Turn-1 Greeting (Phase 4A.2):** `POST /api/session/start` builds `ai_message` deterministically via `telemetry.build_opening_message(...)`—zero Gemini latency or token cost on `/start`, unchanged `SessionStartResponse` contract, and zero database migration. Gemini inference begins at Turn 2 (`POST /api/session/{session_id}/message`).
+
+| Priority | Condition (strict evaluation order) | Deterministic Turn-1 `ai_message` |
+| -------- | ----------------------------------- | --------------------------------- |
+| 1 | `subscription_status == "trialing"` | `"I noticed you're still on your trial—did you run into a setup blocker, or do you just need a bit more time to evaluate?"` |
+| 2 | Non-empty trimmed `custom_context.usage_note` | `"I noticed you're only using part of your current plan—are you looking to cut down unused capacity, or did something else change?"` |
+| 3 | `days_inactive is not None and days_inactive > 14` | `"I noticed you haven't logged in for a few weeks—are you wrapping up a project, taking a break, or running into something we can help with?"` |
+| 4 | Default active user (`{plan_label}` = trimmed `subscription_tier` if non-empty, else `"subscription"`) | `"Before you cancel your {plan_label}, what's the main reason it's no longer working for you?"` |
+
+UTC calendar-day parity: `days_inactive` is computed as `max((datetime.now(timezone.utc).date() - last_active_date).days, 0)` on the backend and mirrored via `Date.UTC(...)` calendar-day subtraction (clamped `>= 0`) in TypeScript.
 
 ```json
 {
   "session_id": "a1b2c3d4-e5f6-7890-abcd-ef1234567890",
-  "ai_message": "Hey there — I see you've been with us on the Pro plan. Before we process anything, I'm curious: has something changed recently, or is there a specific feature gap that's pushing you to look elsewhere?",
+  "ai_message": "Before you cancel your pro, what's the main reason it's no longer working for you?",
   "session_status": "ACTIVE",
   "exchange_count": 0,
   "max_exchanges": 5
@@ -363,12 +375,7 @@ Return 1 Primary Offer and at most 1 optional `alternative_offer` (never 3+ offe
 2. Copy alignment: `ai_message` MUST only mention offers that actually exist in
    `classification` (do not promise a discount, pause, or Lite tier you did not return).
 3. Ask a maximum of 2 follow-up questions before classifying.
-4. Your opening question MUST be contextual:
-   - If days_inactive > 14: Ask about onboarding difficulty or whether they
-     found time to set things up. (14 days of zero logins is the B2B ghosting signal.)
-   - If days_inactive <= 7: Ask what competitor or alternative they are
-     considering, or what feature is missing.
-   - If 7 < days_inactive <= 14: Ask generally what changed or what got in the way.
+4. Turn 1 is generated deterministically before you are called. Use the subscriber's reply plus telemetry to ask at most 1-2 targeted follow-up questions if needed before classifying.
 5. HARD RULE: If days_inactive > 14, you MUST NOT classify as OFFER_DISCOUNT
    (in either primary or alternative_offer).
 6. OFFER_DISCOUNT is only for active users who cite price as the primary reason.
@@ -744,6 +751,30 @@ async def apply_trial_extension(
         **({"idempotency_key": idempotency_key} if idempotency_key else {}),
     )
 ```
+
+### 4.9 Embed & Iframe Pre-Warming Handshake (Phase 4A.2)
+
+To make modal open instantaneous while preserving zero ghost sessions in Neon:
+
+1. **Hidden iframe pre-warm on `ChurnRescue.init()`:** `embed.ts` mounts an off-screen/hidden container (`visibility: hidden; opacity: 0; pointer-events: none; aria-hidden="true"`, switching to `visibility: visible` on `open()` to prevent keyboard `Tab` focus leaks) containing `<iframe src="${modalOrigin}/embed">` (strictly zero query parameters) so Next.js/React/CSS hydrate ahead of time. `/embed` emits `CHURN_RESCUE_READY` when hydrated, **without** calling `POST /api/session/start`.
+2. **`CHURN_RESCUE_INIT` deferred strictly to `open()`:** Clicking the bound cancel selector (or calling `window.ChurnRescue.open()`) reveals the overlay and sends `{ type: "CHURN_RESCUE_INIT", payload }` (if `CHURN_RESCUE_READY` was already received, or immediately upon readiness). Re-opening sends a fresh `CHURN_RESCUE_INIT` payload (with an invocation key / reset signal) so `ChurnModal` cleanly resets prior chat/offer/confirmed state without stale messages.
+3. **Optimistic Turn-1 modal & `startPromiseRef` fast-click queuing:** Upon receiving `CHURN_RESCUE_INIT`, `ChurnModal` computes the exact shared Turn-1 greeting (`opening-message.ts`), renders it alongside Turn-1 quick-reply chips immediately (`CHATTING` phase), and fires `POST /api/session/start` in the background storing its promise in `startPromiseRef`.
+   - If the subscriber clicks a quick-reply chip or submits text before `/start` resolves, `submitUserText` immediately appends the user bubble and typing indicator, awaits `startPromiseRef`, and then dispatches `POST /api/session/{session_id}/message`.
+4. **Background `/start` failure & `403` guard:** If `startSession` rejects (for example `403 Forbidden` for an unauthorized origin), `ChurnModal` sets `sessionId = null`, blocks any pending `/message` submission, and flips immediately to the `ERROR` alert state with `Retry`.
+5. **Early-dismiss `/expire` cleanup:** If the subscriber dismisses (`ESC`, backdrop click, or `X`) before `startPromiseRef` finishes, the handler marks the session run as dismissed; once `startPromiseRef` resolves with a newly minted `session_id`, `ChurnModal` calls `POST /api/session/{session_id}/expire` in the background so no orphan `ACTIVE` session remains in Neon.
+
+### 4.10 Public Interactive Playground Architecture (`/`)
+
+The `/` homepage renders a public, zero-credential interactive demo of the retention engine while keeping tenant API keys and Stripe Sandbox mutations strictly isolated from public browser visitors:
+
+1. **Server-side Demo Proxy (`src/app/api/demo/*`):** Four Next.js App Router Route Handlers (`/api/demo/start`, `/api/demo/message`, `/api/demo/expire`, `/api/demo/resolve`) read `BACKEND_API_URL`, `DEMO_TENANT_API_KEY`, and `DEMO_ALLOWED_ORIGIN` from server environment variables (returning **HTTP `503`** if `DEMO_TENANT_API_KEY` is unconfigured) and forward `X-Api-Key` and `Origin` headers to FastAPI.
+2. **Simulated `/api/demo/resolve`:** Rather than calling FastAPI `/resolve` (which mutates shared Stripe Sandbox subscriptions), `/api/demo/resolve` synthesizes a valid `ResolveResponse` (`PAUSED`, `DISCOUNTED`, `DOWNGRADED`, `TRIAL_EXTENDED`, or `CANCELLED`) using `sub_demo1234567890` (`^sub_[a-zA-Z0-9]+$`) alongside best-effort `/expire` cleanup on FastAPI so sessions do not linger in Neon.
+3. **4 Demo Personas & Regex-Safe Customer ID:** Preset personas (`Finished Project`, `Wasted Tokens`, `Price Objection`, `Trial Setup Blocker`) share `cus_DemoPlayground01` (`^cus_[a-zA-Z0-9]+$`) and allow instant switching or one-click sample message injection into the inline `<ChurnModal transport="playground" />`.
+4. **4-Section Light-Shell + Dark-Focal Layout on `/`:**
+   - **Hero:** Compact calm revenue-preservation headline, 4 monospace spec pills, and 2 CTAs (`Try Interactive Playground`, `Read Embed Spec`).
+   - **Centerpiece 12-Column `#playground`:** Left 7 columns contain a 2×2 grid of pure-white persona cards + dark `#0c0c0e` tabbed `Engine Status | Live Telemetry JSON | Stripe v17 API Payload` inspector; Right 5 columns frame the live matte-dark `#0a0a0a` `<ChurnModal transport="playground" />` inside a `#f4f4f5` bezel (`<main>` canvas strictly `#fafafa` on `/`, never altering `/embed` dark styling).
+   - **Architecture Strip (`#architecture`):** Single 3-column pure-white card grid (`divide-zinc-200`) explaining behavioral routing, bounded multi-offer choice, and fallback cancel safety.
+   - **Integration Card & Footer (`#integrate`):** Dark `#0c0c0e` 3-line `index.html` embed snippet card with Copy button + minimal footer linking to `/test-host.html`.
 
 ---
 

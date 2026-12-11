@@ -15,26 +15,38 @@ import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
 import {
   ApiError,
+  expireDemoSession,
   expireSession,
+  resolveDemoSession,
   resolveSession,
+  sendDemoMessage,
   sendMessage,
+  startDemoSession,
   startSession,
 } from "@/lib/api-client";
 import { buildOpeningMessage } from "@/lib/opening-message";
+import { buildSimulatedStripeSnippet } from "@/lib/stripe-preview";
 import type {
   ChurnIntent,
+  ChurnModalTransport,
   ChurnRescueTelemetry,
   EmbedCloseReason,
   IntentClassification,
+  PlaygroundLifecycleEvent,
   ResolveOutcome,
   ResolveResponse,
+  SuggestedAction,
 } from "@/types/api";
 import { OfferCard } from "./OfferCard";
 
 export interface ChurnModalProps {
   telemetry: ChurnRescueTelemetry;
+  transport?: ChurnModalTransport;
   parentDismissCount?: number;
-  onRequestClose: (
+  externalPrompt?: { id: number; text: string } | null;
+  onLifecycleEvent?: (event: PlaygroundLifecycleEvent) => void;
+  onResetRequest?: () => void;
+  onRequestClose?: (
     reason: EmbedCloseReason,
     outcome?: ResolveOutcome,
     sessionId?: string
@@ -129,9 +141,29 @@ function getAutoCloseSeconds(res: ResolveResponse): number {
   return AUTO_CLOSE_SECONDS;
 }
 
+function findSuggestedActionForIntent(
+  classification: IntentClassification | null,
+  intent: ChurnIntent
+): SuggestedAction | null {
+  if (!classification) {
+    return null;
+  }
+  if (classification.intent === intent) {
+    return classification.suggested_action;
+  }
+  if (classification.alternative_offer?.intent === intent) {
+    return classification.alternative_offer.suggested_action;
+  }
+  return null;
+}
+
 export function ChurnModal({
   telemetry,
+  transport = "embed",
   parentDismissCount = 0,
+  externalPrompt = null,
+  onLifecycleEvent,
+  onResetRequest,
   onRequestClose,
   onSessionChange,
 }: ChurnModalProps) {
@@ -173,6 +205,29 @@ export function ChurnModal({
   const dismissedRunsRef = useRef<Set<number>>(new Set());
   const completedRunsRef = useRef<Set<number>>(new Set());
   const handledParentDismissRef = useRef<number>(0);
+  const lastExternalPromptIdRef = useRef<number | null>(null);
+  const onLifecycleEventRef = useRef(onLifecycleEvent);
+
+  useEffect(() => {
+    onLifecycleEventRef.current = onLifecycleEvent;
+  }, [onLifecycleEvent]);
+
+  const emitLifecycle = useCallback((event: PlaygroundLifecycleEvent) => {
+    onLifecycleEventRef.current?.(event);
+  }, []);
+
+  const expireSessionByTransport = useCallback(
+    (sid: string) => {
+      const promise =
+        transport === "playground"
+          ? expireDemoSession(sid)
+          : expireSession(telemetry.apiKey, sid);
+      void promise.catch(() => {
+        // Best-effort cleanup on dismissal or stale start
+      });
+    },
+    [telemetry.apiKey, transport]
+  );
 
   const planBadge = formatPlanBadge(telemetry.tier, telemetry.monthlySpendUsd);
 
@@ -207,19 +262,20 @@ export function ChurnModal({
 
   const launchBackgroundStart = useCallback(
     (runId: number, isCancelled?: () => boolean): Promise<string | null> => {
+      const startedAt = performance.now();
       const promise = (async (): Promise<string | null> => {
         try {
-          const data = await startSession(telemetry.apiKey, startPayload());
+          const payload = startPayload();
+          const data =
+            transport === "playground"
+              ? await startDemoSession(payload)
+              : await startSession(telemetry.apiKey, payload);
           const wasDismissed = dismissedRunsRef.current.has(runId);
           const isStale = runId !== runIdRef.current;
 
           if (wasDismissed || isStale) {
             if (!completedRunsRef.current.has(runId)) {
-              void expireSession(telemetry.apiKey, data.session_id).catch(
-                () => {
-                  // Best-effort cleanup for early-dismissed / superseded sessions
-                }
-              );
+              expireSessionByTransport(data.session_id);
             }
             return null;
           }
@@ -231,6 +287,11 @@ export function ChurnModal({
           setSessionId(data.session_id);
           onSessionChange?.(data.session_id);
           setExchangeCount(data.exchange_count);
+          emitLifecycle({
+            type: "SESSION_STARTED",
+            sessionId: data.session_id,
+            latencyMs: Math.round(performance.now() - startedAt),
+          });
           return data.session_id;
         } catch (err: unknown) {
           if (
@@ -249,6 +310,7 @@ export function ChurnModal({
           setErrorMessage(msg);
           setRetryTarget({ kind: "start" });
           setPhase("ERROR");
+          emitLifecycle({ type: "SESSION_ERROR", message: msg });
           return null;
         }
       })();
@@ -256,11 +318,19 @@ export function ChurnModal({
       startPromiseRef.current = promise;
       return promise;
     },
-    [onSessionChange, startPayload, telemetry.apiKey]
+    [
+      emitLifecycle,
+      expireSessionByTransport,
+      onSessionChange,
+      startPayload,
+      telemetry.apiKey,
+      transport,
+    ]
   );
 
   const beginSession = useCallback(() => {
     const nextRunId = ++runIdRef.current;
+    const openingMessage = buildOpeningMessage(telemetry);
     hasClosedRef.current = false;
     onSessionChange?.(null);
     setSessionId(null);
@@ -278,17 +348,33 @@ export function ChurnModal({
       {
         id: `ai-turn1-${nextRunId}`,
         role: "assistant",
-        content: buildOpeningMessage(telemetry),
+        content: openingMessage,
       },
     ]);
     setPhase("CHATTING");
+    emitLifecycle({
+      type: "TURN_1_RENDERED",
+      openingMessage,
+      latencyMs: 0,
+    });
     resetInactivityTimer();
     void launchBackgroundStart(nextRunId);
-  }, [launchBackgroundStart, onSessionChange, resetInactivityTimer, telemetry]);
+  }, [
+    emitLifecycle,
+    launchBackgroundStart,
+    onSessionChange,
+    resetInactivityTimer,
+    telemetry,
+  ]);
 
   useEffect(() => {
     let cancelled = false;
     const initialRunId = runIdRef.current;
+    emitLifecycle({
+      type: "TURN_1_RENDERED",
+      openingMessage: buildOpeningMessage(telemetry),
+      latencyMs: 0,
+    });
     resetInactivityTimer();
     void launchBackgroundStart(initialRunId, () => cancelled);
 
@@ -298,14 +384,31 @@ export function ChurnModal({
         clearTimeout(expiryTimerRef.current);
       }
     };
-  }, [launchBackgroundStart, resetInactivityTimer]);
+  }, [
+    emitLifecycle,
+    launchBackgroundStart,
+    resetInactivityTimer,
+    telemetry,
+  ]);
 
   useEffect(() => {
+    if (transport === "playground") {
+      return;
+    }
     bottomAnchorRef.current?.scrollIntoView({ behavior: "smooth" });
-  }, [messages, isSending, phase, classification]);
+  }, [messages, isSending, phase, classification, transport]);
 
   useEffect(() => {
-    if (phase !== "CONFIRMED" || !resolution) {
+    if (transport === "playground" && messages.length > 1) {
+      bottomAnchorRef.current?.scrollIntoView({
+        behavior: "smooth",
+        block: "nearest",
+      });
+    }
+  }, [messages.length, isSending, phase, classification, transport]);
+
+  useEffect(() => {
+    if (transport === "playground" || phase !== "CONFIRMED" || !resolution) {
       return;
     }
 
@@ -323,7 +426,7 @@ export function ChurnModal({
     const closeTimer = setTimeout(() => {
       if (!hasClosedRef.current) {
         hasClosedRef.current = true;
-        onRequestClose(
+        onRequestClose?.(
           "completed",
           resolution.outcome,
           resolution.session_id
@@ -335,7 +438,7 @@ export function ChurnModal({
       clearInterval(intervalId);
       clearTimeout(closeTimer);
     };
-  }, [onRequestClose, phase, resolution]);
+  }, [onRequestClose, phase, resolution, transport]);
 
   const markDismissedAndExpire = useCallback(() => {
     if (hasClosedRef.current) {
@@ -347,12 +450,10 @@ export function ChurnModal({
     if (phase !== "CONFIRMED" && phase !== "EXPIRED") {
       dismissedRunsRef.current.add(activeRunId);
       if (sessionId) {
-        void expireSession(telemetry.apiKey, sessionId).catch(() => {
-          // Best-effort cleanup on user dismissal
-        });
+        expireSessionByTransport(sessionId);
       }
     }
-  }, [phase, sessionId, telemetry.apiKey]);
+  }, [expireSessionByTransport, phase, sessionId]);
 
   useEffect(() => {
     if (parentDismissCount > handledParentDismissRef.current) {
@@ -362,28 +463,43 @@ export function ChurnModal({
   }, [markDismissedAndExpire, parentDismissCount]);
 
   const handleCloseClick = useCallback(() => {
+    if (transport === "playground") {
+      if (!hasClosedRef.current) {
+        markDismissedAndExpire();
+      }
+      if (onResetRequest) {
+        onResetRequest();
+      } else {
+        beginSession();
+      }
+      return;
+    }
+
     if (hasClosedRef.current) {
       return;
     }
     markDismissedAndExpire();
 
     if (phase === "CONFIRMED" && resolution) {
-      onRequestClose("completed", resolution.outcome, resolution.session_id);
+      onRequestClose?.("completed", resolution.outcome, resolution.session_id);
       return;
     }
 
     if (phase === "EXPIRED") {
-      onRequestClose("expired", undefined, sessionId ?? undefined);
+      onRequestClose?.("expired", undefined, sessionId ?? undefined);
       return;
     }
 
-    onRequestClose("user_dismissed", undefined, sessionId ?? undefined);
+    onRequestClose?.("user_dismissed", undefined, sessionId ?? undefined);
   }, [
+    beginSession,
     markDismissedAndExpire,
     onRequestClose,
+    onResetRequest,
     phase,
     resolution,
     sessionId,
+    transport,
   ]);
 
   const submitUserText = useCallback(
@@ -412,6 +528,8 @@ export function ChurnModal({
 
       setIsSending(true);
       resetInactivityTimer();
+      emitLifecycle({ type: "MESSAGE_SENT", userMessage: trimmed });
+      const msgStartedAt = performance.now();
 
       try {
         let activeSessionId = sessionId;
@@ -431,9 +549,12 @@ export function ChurnModal({
           return;
         }
 
-        const res = await sendMessage(telemetry.apiKey, activeSessionId, {
-          user_message: trimmed,
-        });
+        const res =
+          transport === "playground"
+            ? await sendDemoMessage(activeSessionId, { user_message: trimmed })
+            : await sendMessage(telemetry.apiKey, activeSessionId, {
+                user_message: trimmed,
+              });
 
         if (
           activeRunId !== runIdRef.current ||
@@ -441,6 +562,14 @@ export function ChurnModal({
         ) {
           return;
         }
+
+        emitLifecycle({
+          type: "MESSAGE_RECEIVED",
+          intentClassified: res.intent_classified,
+          classification: res.classification ?? null,
+          exchangeCount: res.exchange_count,
+          latencyMs: Math.round(performance.now() - msgStartedAt),
+        });
 
         setExchangeCount(res.exchange_count);
         setMessages((prev) => [
@@ -477,6 +606,7 @@ export function ChurnModal({
           setErrorMessage(msg);
           setRetryTarget({ kind: "message", text: trimmed });
           setPhase("ERROR");
+          emitLifecycle({ type: "SESSION_ERROR", message: msg });
         }
       } finally {
         if (activeRunId === runIdRef.current) {
@@ -484,8 +614,37 @@ export function ChurnModal({
         }
       }
     },
-    [isSending, resetInactivityTimer, sessionId, telemetry.apiKey]
+    [
+      emitLifecycle,
+      isSending,
+      resetInactivityTimer,
+      sessionId,
+      telemetry.apiKey,
+      transport,
+    ]
   );
+
+  const submitUserTextRef = useRef(submitUserText);
+  useEffect(() => {
+    submitUserTextRef.current = submitUserText;
+  }, [submitUserText]);
+
+  useEffect(() => {
+    if (
+      !externalPrompt ||
+      externalPrompt.id === lastExternalPromptIdRef.current
+    ) {
+      return;
+    }
+    lastExternalPromptIdRef.current = externalPrompt.id;
+    const promptText = externalPrompt.text;
+    const timerId = window.setTimeout(() => {
+      void submitUserTextRef.current(promptText);
+    }, 0);
+    return () => {
+      window.clearTimeout(timerId);
+    };
+  }, [externalPrompt]);
 
   const executeResolve = useCallback(
     async (
@@ -509,20 +668,38 @@ export function ChurnModal({
       setErrorMessage(null);
       setRetryTarget(null);
       resetInactivityTimer();
+      const resolveStartedAt = performance.now();
+
+      const resolvedIntent: ChurnIntent =
+        action === "DECLINE"
+          ? (classification?.intent ?? "PROCESS_CANCEL")
+          : (selectedIntent ?? action);
+      const decision = action === "DECLINE" ? ("DECLINE" as const) : ("ACCEPT" as const);
+      const chosenAction = findSuggestedActionForIntent(
+        classification,
+        resolvedIntent
+      );
 
       try {
-        const payload =
-          action === "DECLINE"
-            ? { user_decision: "DECLINE" as const }
-            : {
-                user_decision: "ACCEPT" as const,
-                selected_intent: selectedIntent ?? action,
-              };
-        const res = await resolveSession(
-          telemetry.apiKey,
-          activeSessionId,
-          payload
-        );
+        const res =
+          transport === "playground"
+            ? await resolveDemoSession(activeSessionId, {
+                user_decision: decision,
+                ...(action !== "DECLINE"
+                  ? { selected_intent: resolvedIntent }
+                  : {}),
+                ...(chosenAction ? { suggested_action: chosenAction } : {}),
+              })
+            : await resolveSession(
+                telemetry.apiKey,
+                activeSessionId,
+                action === "DECLINE"
+                  ? { user_decision: "DECLINE" }
+                  : {
+                      user_decision: "ACCEPT",
+                      selected_intent: resolvedIntent,
+                    }
+              );
         if (activeRunId !== runIdRef.current) {
           return;
         }
@@ -530,6 +707,19 @@ export function ChurnModal({
         setResolution(res);
         setCountdown(getAutoCloseSeconds(res));
         setPhase("CONFIRMED");
+        emitLifecycle({
+          type: "OFFER_RESOLVED",
+          decision,
+          selectedIntent: resolvedIntent,
+          resolveResponse: res,
+          stripeSnippet: buildSimulatedStripeSnippet(
+            decision,
+            resolvedIntent,
+            chosenAction,
+            res.stripe_subscription_id
+          ),
+          latencyMs: Math.round(performance.now() - resolveStartedAt),
+        });
       } catch (err: unknown) {
         if (activeRunId !== runIdRef.current) {
           return;
@@ -542,6 +732,7 @@ export function ChurnModal({
             classification ? { kind: "back_to_offer" } : { kind: "start" }
           );
           setPhase("ERROR");
+          emitLifecycle({ type: "SESSION_ERROR", message: err.detail });
         } else {
           const msg =
             err instanceof ApiError
@@ -557,6 +748,7 @@ export function ChurnModal({
                 }
           );
           setPhase("ERROR");
+          emitLifecycle({ type: "SESSION_ERROR", message: msg });
         }
       } finally {
         if (activeRunId === runIdRef.current) {
@@ -566,10 +758,12 @@ export function ChurnModal({
     },
     [
       classification,
+      emitLifecycle,
       loadingAction,
       resetInactivityTimer,
       sessionId,
       telemetry.apiKey,
+      transport,
     ]
   );
 
@@ -654,7 +848,9 @@ export function ChurnModal({
           type="button"
           variant="ghost"
           size="icon"
-          aria-label="Close modal"
+          aria-label={
+            transport === "playground" ? "Reset demo" : "Close modal"
+          }
           onClick={handleCloseClick}
           className="h-7 w-7 shrink-0 text-zinc-400 hover:text-zinc-100 hover:bg-zinc-900"
         >
@@ -699,11 +895,13 @@ export function ChurnModal({
                   onClick={handleCloseClick}
                   className="w-full bg-zinc-100 text-zinc-950 hover:bg-white h-9 text-xs font-medium"
                 >
-                  Done
+                  {transport === "playground" ? "Run another scenario" : "Done"}
                 </Button>
-                <span className="text-[11px] text-zinc-500">
-                  Closing automatically in {countdown}s
-                </span>
+                {transport !== "playground" && (
+                  <span className="text-[11px] text-zinc-500">
+                    Closing automatically in {countdown}s
+                  </span>
+                )}
               </div>
             </div>
           );
