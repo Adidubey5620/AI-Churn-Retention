@@ -31,6 +31,7 @@ from app.schemas.session import (
     SessionStartResponse,
     UserMessageRequest,
 )
+from app.services.commission import create_saved_attribution
 from app.services.gemini import GeminiFallbackError, call_gemini
 from app.services.stripe_engine import (
     AlreadyOnLitePlanError,
@@ -495,6 +496,16 @@ async def resolve_session(
     session.stripe_action_taken = result.stripe_action_taken
     session.stripe_error_log = result.stripe_error_log
     session.status = result.session_status
+
+    await create_saved_attribution(
+        db,
+        tenant_id=tenant.id,
+        churn_session_id=session.id,
+        stripe_customer_id=session.stripe_customer_id,
+        stripe_subscription_id=result.stripe_subscription_id,
+        saved_outcome=result.db_outcome,
+        session_status=result.session_status,
+    )
     await db.commit()
 
     log.info(

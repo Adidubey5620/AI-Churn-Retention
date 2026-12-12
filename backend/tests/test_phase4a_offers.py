@@ -156,6 +156,8 @@ class _FakeDb:
         sql = str(stmt)
         if "FROM tenants" in sql:
             return _FakeListResult(list(self._tenants))
+        if "FROM saved_attributions" in sql:
+            return _FakeListResult([])
         return _FakeScalarResult(self._session_obj)
 
     def add(self, obj: object) -> None:

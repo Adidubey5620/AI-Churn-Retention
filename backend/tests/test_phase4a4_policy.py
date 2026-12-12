@@ -154,6 +154,10 @@ class _MultiTenantFakeDb:
             return SimpleNamespace(
                 scalars=lambda: SimpleNamespace(all=lambda: self.tenants)
             )
+        if "FROM saved_attributions" in sql:
+            return SimpleNamespace(
+                scalars=lambda: SimpleNamespace(all=lambda: [])
+            )
 
         filters = _extract_equality_filters(getattr(statement, "whereclause", None))
         target_id = filters.get("id")

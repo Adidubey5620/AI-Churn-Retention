@@ -15,7 +15,7 @@ class Settings(BaseSettings):
     DATABASE_URL: str
     GEMINI_API_KEY: str
     STRIPE_SECRET_KEY: str
-    STRIPE_WEBHOOK_SECRET: str
+    STRIPE_WEBHOOK_SECRET: str = ""
     SESSION_SECRET: str
     CORS_ALLOWED_ORIGINS: str = (
         "http://localhost:3000,http://127.0.0.1:3000,"

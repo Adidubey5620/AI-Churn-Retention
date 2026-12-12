@@ -130,10 +130,16 @@ class _FakeScalarResult:
 class _FakeAsyncSession:
     def __init__(self, session_obj: object | None) -> None:
         self._session_obj = session_obj
+        self.added: list[object] = []
         self.commits = 0
 
-    async def execute(self, _stmt: object) -> _FakeScalarResult:
+    async def execute(self, stmt: object) -> object:
+        if "FROM saved_attributions" in str(stmt):
+            return SimpleNamespace(scalars=lambda: SimpleNamespace(all=lambda: []))
         return _FakeScalarResult(self._session_obj)
+
+    def add(self, obj: object) -> None:
+        self.added.append(obj)
 
     async def commit(self) -> None:
         self.commits += 1
