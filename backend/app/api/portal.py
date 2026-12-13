@@ -5,24 +5,50 @@ from __future__ import annotations
 from datetime import datetime, timezone
 from decimal import Decimal
 
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, HTTPException, Query, status
+from sqlalchemy import case, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
+import stripe
 import structlog
 
+from app.config import settings
 from app.database import get_db
+from app.models.commission import CommissionLedger, SavedAttribution
 from app.models.founder import FounderUser
+from app.models.session import ChurnSession
 from app.models.tenant import Tenant
 from app.schemas.policy import TenantOfferPolicy, TrialExtensionPolicy
 from app.schemas.portal import (
     ApiKeyRotateResponse,
+    AttributionItem,
+    BillingCheckoutResponse,
+    BillingPortalResponse,
+    CommissionLedgerItem,
+    LedgerSummary,
+    OnboardingChecklist,
+    PortalLedgerResponse,
+    PortalOverviewResponse,
     PortalTenantResponse,
     PortalTenantUpdateRequest,
+    RecentSessionItem,
+)
+from app.services.billing import (
+    create_platform_billing_portal_session,
+    create_platform_checkout_session,
+    ensure_platform_customer,
 )
 from app.utils.clerk_auth import get_current_founder
 from app.utils.security import generate_tenant_api_key
 
 logger = structlog.get_logger(__name__)
 router = APIRouter(prefix="/api/portal", tags=["portal"])
+
+SAVED_OUTCOMES: tuple[str, ...] = (
+    "PAUSED",
+    "DISCOUNTED",
+    "DOWNGRADED",
+    "TRIAL_EXTENDED",
+)
 
 
 def _parse_tenant_policy(tenant: Tenant) -> TenantOfferPolicy:
@@ -165,4 +191,267 @@ async def rotate_portal_api_key(
         api_key=plaintext_key,
         api_key_prefix=key_prefix,
         rotated_at=now,
+    )
+
+
+@router.post("/billing/checkout", response_model=BillingCheckoutResponse)
+async def create_portal_billing_checkout(
+    founder_and_tenant: tuple[FounderUser, Tenant] = Depends(get_current_founder),
+    db: AsyncSession = Depends(get_db),
+) -> BillingCheckoutResponse:
+    """Create a platform Stripe Checkout Session for the founder's workspace."""
+    founder, tenant = founder_and_tenant
+    price_id = settings.STRIPE_PLATFORM_PRICE_ID.strip()
+    if not price_id or not settings.STRIPE_SECRET_KEY.strip():
+        logger.error("platform_billing_not_configured")
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="Platform billing is not configured.",
+        )
+
+    if tenant.billing_status == "ACTIVE" and tenant.billing_subscription_id:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="Active platform subscription already exists. Manage it via the billing portal.",
+        )
+
+    try:
+        customer_id = await ensure_platform_customer(db, tenant, founder.email)
+        session_id, checkout_url = await create_platform_checkout_session(
+            customer_id=customer_id,
+            tenant_id=tenant.id,
+            price_id=price_id,
+            frontend_app_url=settings.FRONTEND_APP_URL,
+        )
+    except stripe.StripeError as exc:
+        logger.error(
+            "platform_billing_checkout_failed",
+            tenant_id=str(tenant.id),
+            error=str(exc),
+        )
+        raise HTTPException(
+            status_code=status.HTTP_502_BAD_GATEWAY,
+            detail="Unable to create Stripe Checkout session.",
+        ) from exc
+
+    logger.info(
+        "platform_billing_checkout_created",
+        tenant_id=str(tenant.id),
+        founder_id=str(founder.id),
+        checkout_session_id=session_id,
+    )
+    return BillingCheckoutResponse(checkout_url=checkout_url, session_id=session_id)
+
+
+@router.post("/billing/portal", response_model=BillingPortalResponse)
+async def create_portal_billing_portal(
+    founder_and_tenant: tuple[FounderUser, Tenant] = Depends(get_current_founder),
+) -> BillingPortalResponse:
+    """Create a platform Stripe Billing Portal Session for the founder's workspace."""
+    founder, tenant = founder_and_tenant
+    if not settings.STRIPE_SECRET_KEY.strip():
+        logger.error("platform_billing_not_configured")
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="Platform billing is not configured.",
+        )
+
+    if not tenant.billing_customer_id:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="No platform billing account found. Start a subscription first.",
+        )
+
+    try:
+        portal_url = await create_platform_billing_portal_session(
+            customer_id=tenant.billing_customer_id,
+            frontend_app_url=settings.FRONTEND_APP_URL,
+        )
+    except stripe.StripeError as exc:
+        logger.error(
+            "platform_billing_portal_failed",
+            tenant_id=str(tenant.id),
+            error=str(exc),
+        )
+        raise HTTPException(
+            status_code=status.HTTP_502_BAD_GATEWAY,
+            detail="Unable to create Stripe Billing Portal session.",
+        ) from exc
+
+    logger.info(
+        "platform_billing_portal_created",
+        tenant_id=str(tenant.id),
+        founder_id=str(founder.id),
+    )
+    return BillingPortalResponse(portal_url=portal_url)
+
+
+@router.get("/overview", response_model=PortalOverviewResponse)
+async def get_portal_overview(
+    founder_and_tenant: tuple[FounderUser, Tenant] = Depends(get_current_founder),
+    db: AsyncSession = Depends(get_db),
+) -> PortalOverviewResponse:
+    """Return tenant-scoped retention KPIs, onboarding status, and recent sessions."""
+    _, tenant = founder_and_tenant
+
+    session_stats_stmt = select(
+        func.count(ChurnSession.id),
+        func.count(case((ChurnSession.status == "COMPLETED", 1))),
+        func.count(case((ChurnSession.outcome.in_(SAVED_OUTCOMES), 1))),
+        func.count(case((ChurnSession.outcome == "CANCELLED", 1))),
+    ).where(ChurnSession.tenant_id == tenant.id)
+    stats_row = (await db.execute(session_stats_stmt)).one()
+    total_sessions = int(stats_row[0] or 0)
+    completed_sessions = int(stats_row[1] or 0)
+    saved_sessions = int(stats_row[2] or 0)
+    cancelled_sessions = int(stats_row[3] or 0)
+
+    denom = saved_sessions + cancelled_sessions
+    save_rate_percent = (
+        round((saved_sessions / denom) * 100.0, 1) if denom > 0 else 0.0
+    )
+
+    active_attr_stmt = select(func.count(SavedAttribution.id)).where(
+        SavedAttribution.tenant_id == tenant.id,
+        SavedAttribution.status == "ACTIVE",
+    )
+    active_attributions = int((await db.execute(active_attr_stmt)).scalar() or 0)
+
+    ledger_sum_stmt = select(
+        func.coalesce(func.sum(CommissionLedger.invoice_paid_cents), 0),
+        func.coalesce(func.sum(CommissionLedger.commission_due_cents), 0),
+    ).where(CommissionLedger.tenant_id == tenant.id)
+    ledger_row = (await db.execute(ledger_sum_stmt)).one()
+    total_retained_revenue_cents = int(ledger_row[0] or 0)
+    total_commission_due_cents = int(ledger_row[1] or 0)
+
+    recent_stmt = (
+        select(ChurnSession)
+        .where(ChurnSession.tenant_id == tenant.id)
+        .order_by(ChurnSession.created_at.desc())
+        .limit(10)
+    )
+    recent_rows = (await db.execute(recent_stmt)).scalars().all()
+    now = datetime.now(tz=timezone.utc)
+    recent_sessions = [
+        RecentSessionItem(
+            id=row.id,
+            stripe_customer_id=row.stripe_customer_id,
+            subscription_tier=row.subscription_tier,
+            intent=row.intent,
+            outcome=row.outcome,
+            status=row.status,
+            created_at=row.created_at or now,
+        )
+        for row in recent_rows
+    ]
+
+    onboarding = OnboardingChecklist(
+        workspace_created=True,
+        stripe_connected=tenant.stripe_connect_status == "CONNECTED",
+        billing_active=tenant.billing_status == "ACTIVE",
+        origin_configured=len(tenant.allowed_origins or []) > 0,
+        first_session_seen=total_sessions > 0,
+    )
+
+    return PortalOverviewResponse(
+        total_sessions=total_sessions,
+        completed_sessions=completed_sessions,
+        saved_sessions=saved_sessions,
+        cancelled_sessions=cancelled_sessions,
+        save_rate_percent=save_rate_percent,
+        active_attributions=active_attributions,
+        total_retained_revenue_cents=total_retained_revenue_cents,
+        total_commission_due_cents=total_commission_due_cents,
+        onboarding=onboarding,
+        recent_sessions=recent_sessions,
+    )
+
+
+@router.get("/ledger", response_model=PortalLedgerResponse)
+async def get_portal_ledger(
+    limit: int = Query(default=50, ge=1, le=200),
+    founder_and_tenant: tuple[FounderUser, Tenant] = Depends(get_current_founder),
+    db: AsyncSession = Depends(get_db),
+) -> PortalLedgerResponse:
+    """Return tenant-scoped commission ledger summary, attributions, and paid entries."""
+    _, tenant = founder_and_tenant
+
+    ledger_sum_stmt = select(
+        func.coalesce(func.sum(CommissionLedger.invoice_paid_cents), 0),
+        func.coalesce(func.sum(CommissionLedger.commission_due_cents), 0),
+    ).where(CommissionLedger.tenant_id == tenant.id)
+    ledger_row = (await db.execute(ledger_sum_stmt)).one()
+    total_invoice_paid_cents = int(ledger_row[0] or 0)
+    total_commission_due_cents = int(ledger_row[1] or 0)
+
+    attr_stats_stmt = select(
+        func.count(case((SavedAttribution.status == "ACTIVE", 1))),
+        func.count(case((SavedAttribution.status == "COMPLETED", 1))),
+        func.count(case((SavedAttribution.status == "CHURNED", 1))),
+    ).where(SavedAttribution.tenant_id == tenant.id)
+    attr_row = (await db.execute(attr_stats_stmt)).one()
+    active_count = int(attr_row[0] or 0)
+    completed_count = int(attr_row[1] or 0)
+    churned_count = int(attr_row[2] or 0)
+
+    attr_rows_stmt = (
+        select(SavedAttribution)
+        .where(SavedAttribution.tenant_id == tenant.id)
+        .order_by(SavedAttribution.created_at.desc())
+        .limit(limit)
+    )
+    attr_rows = (await db.execute(attr_rows_stmt)).scalars().all()
+
+    entry_rows_stmt = (
+        select(CommissionLedger)
+        .where(CommissionLedger.tenant_id == tenant.id)
+        .order_by(CommissionLedger.created_at.desc())
+        .limit(limit)
+    )
+    entry_rows = (await db.execute(entry_rows_stmt)).scalars().all()
+
+    now = datetime.now(tz=timezone.utc)
+    attributions = [
+        AttributionItem(
+            id=row.id,
+            churn_session_id=row.churn_session_id,
+            stripe_customer_id=row.stripe_customer_id,
+            stripe_subscription_id=row.stripe_subscription_id,
+            saved_outcome=row.saved_outcome,
+            commission_rate_bps=int(row.commission_rate_bps),
+            cycles_total=int(row.cycles_total),
+            cycles_billed=int(row.cycles_billed),
+            status=row.status,
+            created_at=row.created_at or now,
+        )
+        for row in attr_rows
+    ]
+    entries = [
+        CommissionLedgerItem(
+            id=row.id,
+            attribution_id=row.attribution_id,
+            stripe_subscription_id=row.stripe_subscription_id,
+            stripe_invoice_id=row.stripe_invoice_id,
+            currency=row.currency,
+            invoice_paid_cents=int(row.invoice_paid_cents),
+            commission_rate_bps=int(row.commission_rate_bps),
+            commission_due_cents=int(row.commission_due_cents),
+            cycle_number=int(row.cycle_number),
+            created_at=row.created_at or now,
+        )
+        for row in entry_rows
+    ]
+
+    summary = LedgerSummary(
+        total_invoice_paid_cents=total_invoice_paid_cents,
+        total_commission_due_cents=total_commission_due_cents,
+        active_attributions_count=active_count,
+        completed_attributions_count=completed_count,
+        churned_attributions_count=churned_count,
+    )
+    return PortalLedgerResponse(
+        summary=summary,
+        attributions=attributions,
+        entries=entries,
     )

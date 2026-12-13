@@ -187,3 +187,119 @@ class ApiKeyRotateResponse(BaseModel):
     api_key: str
     api_key_prefix: str
     rotated_at: datetime
+
+
+class BillingCheckoutResponse(BaseModel):
+    """Response returned by POST /api/portal/billing/checkout."""
+
+    model_config = ConfigDict(strict=True, frozen=True)
+
+    checkout_url: str
+    session_id: str
+
+
+class BillingPortalResponse(BaseModel):
+    """Response returned by POST /api/portal/billing/portal."""
+
+    model_config = ConfigDict(strict=True, frozen=True)
+
+    portal_url: str
+
+
+class OnboardingChecklist(BaseModel):
+    """Founder onboarding milestones surfaced on GET /api/portal/overview."""
+
+    model_config = ConfigDict(strict=True, frozen=True)
+
+    workspace_created: bool = True
+    stripe_connected: bool
+    billing_active: bool
+    origin_configured: bool
+    first_session_seen: bool
+
+
+class RecentSessionItem(BaseModel):
+    """Compact ChurnSession row returned in GET /api/portal/overview."""
+
+    model_config = ConfigDict(strict=True, frozen=True)
+
+    id: UUID
+    stripe_customer_id: str
+    subscription_tier: str
+    intent: str | None = None
+    outcome: str | None = None
+    status: str
+    created_at: datetime
+
+
+class PortalOverviewResponse(BaseModel):
+    """Tenant-scoped KPIs, onboarding progress, and recent sessions."""
+
+    model_config = ConfigDict(strict=True, frozen=True)
+
+    total_sessions: int
+    completed_sessions: int
+    saved_sessions: int
+    cancelled_sessions: int
+    save_rate_percent: float
+    active_attributions: int
+    total_retained_revenue_cents: int
+    total_commission_due_cents: int
+    onboarding: OnboardingChecklist
+    recent_sessions: list[RecentSessionItem]
+
+
+class AttributionItem(BaseModel):
+    """SavedAttribution row returned by GET /api/portal/ledger."""
+
+    model_config = ConfigDict(strict=True, frozen=True)
+
+    id: UUID
+    churn_session_id: UUID
+    stripe_customer_id: str
+    stripe_subscription_id: str
+    saved_outcome: str
+    commission_rate_bps: int
+    cycles_total: int
+    cycles_billed: int
+    status: str
+    created_at: datetime
+
+
+class CommissionLedgerItem(BaseModel):
+    """CommissionLedger entry returned by GET /api/portal/ledger."""
+
+    model_config = ConfigDict(strict=True, frozen=True)
+
+    id: UUID
+    attribution_id: UUID
+    stripe_subscription_id: str
+    stripe_invoice_id: str
+    currency: str
+    invoice_paid_cents: int
+    commission_rate_bps: int
+    commission_due_cents: int
+    cycle_number: int
+    created_at: datetime
+
+
+class LedgerSummary(BaseModel):
+    """Aggregate attribution counts and commission totals for GET /api/portal/ledger."""
+
+    model_config = ConfigDict(strict=True, frozen=True)
+
+    total_invoice_paid_cents: int
+    total_commission_due_cents: int
+    active_attributions_count: int
+    completed_attributions_count: int
+    churned_attributions_count: int
+
+
+class PortalLedgerResponse(BaseModel):
+    """Tenant-scoped commission ledger summary, attributions, and invoice entries."""
+
+    model_config = ConfigDict(strict=True, frozen=True)
+
+    summary: LedgerSummary
+    attributions: list[AttributionItem]
+    entries: list[CommissionLedgerItem]

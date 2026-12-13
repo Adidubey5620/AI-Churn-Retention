@@ -19,6 +19,7 @@ class Settings(BaseSettings):
     STRIPE_CONNECT_WEBHOOK_SECRET: str = ""
     STRIPE_CONNECT_CLIENT_ID: str = ""
     STRIPE_CONNECT_REDIRECT_URI: str = ""
+    STRIPE_PLATFORM_PRICE_ID: str = ""
     FRONTEND_APP_URL: str = "http://localhost:3000"
     SESSION_SECRET: str
     CLERK_JWT_KEY: str = ""
