@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import secrets
+
 import bcrypt
 import structlog
 from fastapi import Depends, Header, HTTPException, status
@@ -20,6 +22,14 @@ def hash_api_key(api_key: str) -> str:
 def verify_api_key(api_key: str, hashed: str) -> bool:
     """Verify a plaintext API key against its bcrypt hash."""
     return bcrypt.checkpw(api_key.encode("utf-8"), hashed.encode("utf-8"))
+
+
+def generate_tenant_api_key() -> tuple[str, str, str]:
+    """Generate a one-time cr_live_* API key and return (plaintext, prefix, bcrypt_hash)."""
+    plaintext_key = f"cr_live_{secrets.token_urlsafe(32)}"
+    key_prefix = plaintext_key[:16]
+    key_hash = hash_api_key(plaintext_key)
+    return plaintext_key, key_prefix, key_hash
 
 
 def _is_origin_allowed(origin: str, allowed_origins: list[str]) -> bool:

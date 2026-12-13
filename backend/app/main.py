@@ -13,6 +13,8 @@ from slowapi import Limiter, _rate_limit_exceeded_handler
 from slowapi.errors import RateLimitExceeded
 from slowapi.util import get_remote_address
 
+from app.api.auth import router as auth_router
+from app.api.connect import router as connect_router
 from app.api.health import router as health_router
 from app.api.session import router as session_router
 from app.api.webhook import router as webhook_router
@@ -90,6 +92,8 @@ def create_app() -> FastAPI:
 
     # --- Routers ---
     app.include_router(health_router)
+    app.include_router(auth_router)
+    app.include_router(connect_router)
     app.include_router(session_router)
     app.include_router(webhook_router)
 
