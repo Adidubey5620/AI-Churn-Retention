@@ -40,7 +40,6 @@ export function PlaygroundSection({ className }: PlaygroundSectionProps) {
 
   const [sessionId, setSessionId] = useState<string | null>(null);
   const [turn1LatencyMs, setTurn1LatencyMs] = useState<number>(0);
-  const [lastApiLatencyMs, setLastApiLatencyMs] = useState<number | null>(null);
   const [classification, setClassification] =
     useState<IntentClassification | null>(null);
   const [resolveResponse, setResolveResponse] =
@@ -95,7 +94,6 @@ export function PlaygroundSection({ className }: PlaygroundSectionProps) {
     setExternalPrompt(null);
     setSessionId(null);
     setTurn1LatencyMs(0);
-    setLastApiLatencyMs(null);
     setClassification(null);
     setResolveResponse(null);
     setStripeSnippet(DEFAULT_STRIPE_PREVIEW);
@@ -133,14 +131,12 @@ export function PlaygroundSection({ className }: PlaygroundSectionProps) {
           break;
         case "SESSION_STARTED":
           setSessionId(event.sessionId);
-          setLastApiLatencyMs(event.latencyMs);
           setErrorMessage(null);
           break;
         case "MESSAGE_SENT":
           setErrorMessage(null);
           break;
         case "MESSAGE_RECEIVED":
-          setLastApiLatencyMs(event.latencyMs);
           if (event.intentClassified && event.classification) {
             setClassification(event.classification);
             setStripeSnippet(
@@ -153,7 +149,6 @@ export function PlaygroundSection({ className }: PlaygroundSectionProps) {
           }
           break;
         case "OFFER_RESOLVED":
-          setLastApiLatencyMs(event.latencyMs);
           setResolveResponse(event.resolveResponse);
           setStripeSnippet(event.stripeSnippet);
           break;
@@ -200,209 +195,86 @@ export function PlaygroundSection({ className }: PlaygroundSectionProps) {
     [telemetryStartPayload]
   );
 
-  const latencySummary =
-    lastApiLatencyMs !== null
-      ? `Turn-1: ${turn1LatencyMs}ms • Last API: ${lastApiLatencyMs}ms`
-      : `Turn-1: ${turn1LatencyMs}ms • Ready`;
+  const hasStripePayload = classification !== null || resolveResponse !== null;
 
   return (
     <div
       className={
         className
-          ? `grid grid-cols-1 lg:grid-cols-12 gap-6 items-start ${className}`
-          : "grid grid-cols-1 lg:grid-cols-12 gap-6 items-start"
+          ? `max-w-6xl mx-auto rounded-2xl border border-zinc-800/80 bg-[#0d0d10] shadow-[0_24px_80px_-24px_rgba(0,0,0,0.85)] overflow-hidden ${className}`
+          : "max-w-6xl mx-auto rounded-2xl border border-zinc-800/80 bg-[#0d0d10] shadow-[0_24px_80px_-24px_rgba(0,0,0,0.85)] overflow-hidden"
       }
     >
-      {/* Left 7 columns: Persona Selector Grid + Dark Tabbed Engine Inspector */}
-      <div className="lg:col-span-7 space-y-4 min-w-0">
-        {/* Top bar */}
-        <div className="flex items-center justify-between gap-4">
-          <span className="font-mono text-[11px] font-medium uppercase tracking-wider text-zinc-500">
-            Interactive Playground
+      {/* Workbench Header Row */}
+      <div className="px-4 py-2.5 border-b border-zinc-800/80 bg-zinc-950/80 flex items-center justify-between gap-4">
+        <span className="font-mono text-[11px] font-medium uppercase tracking-wider text-zinc-400">
+          Interactive Workbench
+        </span>
+        <div className="flex items-center gap-4">
+          <span className="inline-flex items-center gap-1.5 font-mono text-[11px] text-zinc-300">
+            <span className="h-1.5 w-1.5 rounded-full bg-emerald-400" />
+            Live Engine
           </span>
-          <div className="flex items-center gap-4">
-            <span className="inline-flex items-center gap-1.5 font-mono text-xs text-zinc-700">
-              <span className="h-2 w-2 rounded-full bg-emerald-600" />
-              LIVE ENGINE
-            </span>
-            <button
-              type="button"
-              onClick={handleReset}
-              className="inline-flex items-center gap-1 text-xs font-medium text-zinc-500 hover:text-zinc-950 transition-colors cursor-pointer"
-            >
-              <RotateCcw className="h-3.5 w-3.5" />
-              Reset
-            </button>
-          </div>
-        </div>
-
-        {/* 2x2 Pure-White Persona Cards */}
-        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-          {DEMO_PERSONAS.map((persona) => {
-            const isSelected = persona.id === activePersona.id;
-            return (
-              <div
-                key={persona.id}
-                role="button"
-                tabIndex={0}
-                onClick={() => handleSelectPersona(persona)}
-                onKeyDown={(e) => {
-                  if (e.key === "Enter" || e.key === " ") {
-                    e.preventDefault();
-                    handleSelectPersona(persona);
-                  }
-                }}
-                className={
-                  isSelected
-                    ? "rounded-xl border border-emerald-600/50 ring-1 ring-emerald-600/15 bg-white p-4 text-left shadow-[0_1px_2px_rgba(0,0,0,0.04)] transition-all cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-zinc-950"
-                    : "rounded-xl border border-zinc-200/90 bg-white p-4 text-left shadow-[0_1px_2px_rgba(0,0,0,0.04)] hover:border-zinc-300 hover:shadow-[0_2px_6px_rgba(0,0,0,0.05)] transition-all cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-zinc-950"
-                }
-              >
-                <div className="flex items-center justify-between gap-2">
-                  <h3 className="text-sm font-semibold text-zinc-950">
-                    {persona.title}
-                  </h3>
-                  {isSelected && (
-                    <span className="inline-flex items-center rounded-full border border-emerald-200/80 bg-emerald-50 px-2 py-0.5 text-[11px] font-medium text-emerald-700">
-                      Active
-                    </span>
-                  )}
-                </div>
-                <p className="mt-1 text-xs text-zinc-500">
-                  {persona.tier} • ${persona.monthlySpendUsd}/mo •{" "}
-                  {persona.inactiveLabel}
-                </p>
-                <p className="mt-2.5 text-xs text-zinc-600 leading-relaxed">
-                  &ldquo;{persona.suggestedPrompt}&rdquo;
-                </p>
-                {isSelected && (
-                  <div className="mt-3">
-                    <button
-                      type="button"
-                      disabled={resolveResponse !== null}
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        handleSendPersonaPrompt(persona.suggestedPrompt);
-                      }}
-                      className="inline-flex items-center gap-1 rounded-md border border-zinc-200 bg-zinc-50 px-2.5 py-1 text-[11px] font-medium text-zinc-900 hover:bg-zinc-100 hover:border-zinc-300 disabled:opacity-45 disabled:cursor-not-allowed transition-colors cursor-pointer"
-                    >
-                      <span>Send prompt</span>
-                      <ArrowRight className="h-3 w-3" />
-                    </button>
-                  </div>
-                )}
-              </div>
-            );
-          })}
-        </div>
-
-        {/* Dark Tabbed Engine Inspector */}
-        <div className="bg-[#0c0c0e] text-zinc-100 border border-zinc-800/90 rounded-xl shadow-[0_8px_24px_rgba(9,9,11,0.08)] overflow-hidden">
-          {/* Tab Strip */}
-          <div className="border-b border-zinc-800/80 px-4 flex items-center gap-5 overflow-x-auto">
-            {(
-              [
-                { id: "status", label: "Engine Status" },
-                { id: "telemetry", label: "Live Telemetry JSON" },
-                { id: "stripe", label: "Stripe v17 API Payload" },
-              ] as const
-            ).map((tab) => {
-              const active = inspectorTab === tab.id;
-              return (
-                <button
-                  key={tab.id}
-                  type="button"
-                  onClick={() => setInspectorTab(tab.id)}
-                  className={
-                    active
-                      ? "border-b-2 border-zinc-100 py-3 text-xs font-medium text-zinc-100 whitespace-nowrap cursor-pointer"
-                      : "border-b-2 border-transparent py-3 text-xs font-medium text-zinc-400 hover:text-zinc-200 whitespace-nowrap transition-colors cursor-pointer"
-                  }
-                >
-                  {tab.label}
-                </button>
-              );
-            })}
-          </div>
-
-          {/* Sub-bar: Status Pill + Latency */}
-          <div className="border-b border-zinc-800/80 px-4 py-2.5 flex items-center justify-between gap-2 flex-wrap">
-            <div className="flex items-center gap-2.5">
-              <span className="inline-flex items-center gap-1.5 text-xs font-medium text-zinc-200">
-                <span className="h-1.5 w-1.5 rounded-full bg-emerald-400" />
-                Live Engine
-              </span>
-              <span className="rounded-full border border-amber-500/20 bg-amber-500/10 px-2 py-0.5 font-mono text-[10px] font-medium text-amber-400">
-                Sandbox Simulated
-              </span>
-            </div>
-            <span className="font-mono text-[11px] text-zinc-400 tabular-nums">
-              {latencySummary}
-            </span>
-          </div>
-
-          {/* Tab Content */}
-          {inspectorTab === "status" && (
-            <div className="grid grid-cols-1 md:grid-cols-2 divide-y md:divide-y-0 md:divide-x divide-zinc-800/80 font-mono text-xs leading-relaxed">
-              <div className="p-4 min-w-0">
-                <div className="mb-2 text-[10px] font-medium uppercase tracking-wider text-zinc-500">
-                  Classification JSON
-                </div>
-                <pre className="max-h-[260px] overflow-auto whitespace-pre-wrap break-words text-zinc-200">
-                  {statusJsonPreview}
-                </pre>
-              </div>
-              <div className="p-4 min-w-0">
-                <div className="mb-2 text-[10px] font-medium uppercase tracking-wider text-zinc-500">
-                  Stripe v17 Execution
-                </div>
-                <pre className="max-h-[260px] overflow-auto whitespace-pre-wrap break-words text-emerald-300/90">
-                  {stripeSnippet}
-                </pre>
-              </div>
-            </div>
-          )}
-
-          {inspectorTab === "telemetry" && (
-            <div className="p-4 font-mono text-xs leading-relaxed">
-              <div className="mb-2 text-[10px] font-medium uppercase tracking-wider text-zinc-500">
-                POST /api/demo/start Payload
-              </div>
-              <pre className="max-h-[280px] overflow-auto whitespace-pre-wrap break-words text-zinc-200">
-                {telemetryJsonPreview}
-              </pre>
-            </div>
-          )}
-
-          {inspectorTab === "stripe" && (
-            <div className="divide-y divide-zinc-800/80 font-mono text-xs leading-relaxed">
-              <div className="p-4">
-                <div className="mb-2 text-[10px] font-medium uppercase tracking-wider text-zinc-500">
-                  Python SDK v17 Mutation Preview
-                </div>
-                <pre className="max-h-[180px] overflow-auto whitespace-pre-wrap break-words text-emerald-300/90">
-                  {stripeSnippet}
-                </pre>
-              </div>
-              <div className="p-4">
-                <div className="mb-2 text-[10px] font-medium uppercase tracking-wider text-zinc-500">
-                  Simulated /api/demo/resolve Response
-                </div>
-                <pre className="max-h-[180px] overflow-auto whitespace-pre-wrap break-words text-zinc-200">
-                  {resolveResponse
-                    ? JSON.stringify(resolveResponse, null, 2)
-                    : "// Accept or decline an offer in the modal to inspect the resolved payload."}
-                </pre>
-              </div>
-            </div>
-          )}
+          <button
+            type="button"
+            onClick={handleReset}
+            className="inline-flex items-center gap-1.5 text-xs font-medium text-zinc-400 hover:text-zinc-100 transition-colors cursor-pointer"
+          >
+            <RotateCcw className="h-3.5 w-3.5" />
+            <span>Reset</span>
+          </button>
         </div>
       </div>
 
-      {/* Right 5 columns: #f4f4f5 bezel framing live matte #0a0a0a <ChurnModal> */}
-      <div className="lg:col-span-5 lg:sticky lg:top-20 min-w-0">
-        <div className="bg-[#f4f4f5] p-2.5 sm:p-3 rounded-2xl border border-zinc-200/90 shadow-[0_1px_3px_rgba(0,0,0,0.05)]">
-          <div className="w-full h-[680px] rounded-xl overflow-hidden shadow-[0_12px_32px_rgba(9,9,11,0.14)]">
+      {/* Top 4-Persona Segmented Selector Bar */}
+      <div className="grid grid-cols-2 lg:grid-cols-4 gap-2 p-3 border-b border-zinc-800/80 bg-zinc-950/60">
+        {DEMO_PERSONAS.map((persona) => {
+          const isSelected = persona.id === activePersona.id;
+          return (
+            <button
+              key={persona.id}
+              type="button"
+              onClick={() => handleSelectPersona(persona)}
+              className={
+                isSelected
+                  ? "h-full flex flex-col justify-between rounded-lg border border-zinc-700 bg-zinc-900 px-3.5 py-2.5 text-left text-zinc-50 transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-zinc-500"
+                  : "h-full flex flex-col justify-between rounded-lg border border-zinc-800/70 bg-transparent px-3.5 py-2.5 text-left text-zinc-400 hover:bg-zinc-900/60 hover:text-zinc-200 transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-zinc-500"
+              }
+            >
+              <div className="flex items-center justify-between gap-2 w-full">
+                <span className="text-xs font-semibold tracking-tight truncate">
+                  {persona.title}
+                </span>
+                {isSelected && (
+                  <span
+                    aria-hidden="true"
+                    className="h-1.5 w-1.5 shrink-0 rounded-full bg-emerald-400"
+                  />
+                )}
+              </div>
+              <span className="mt-1 font-mono text-[11px] text-zinc-500 truncate w-full">
+                {persona.tier} · ${persona.monthlySpendUsd}/mo ·{" "}
+                {persona.inactiveLabel}
+              </span>
+            </button>
+          );
+        })}
+      </div>
+
+      {/* Pixel-Matched 2-Column Split */}
+      <div className="grid grid-cols-1 lg:grid-cols-12 divide-y lg:divide-y-0 lg:divide-x divide-zinc-800/80">
+        {/* Left Pane: Mock Host Context + Height-Matched <ChurnModal> */}
+        <div className="lg:col-span-6 p-5 bg-[#09090b] flex flex-col lg:h-[560px] min-w-0">
+          <div className="mb-3 flex items-center justify-between gap-2 px-0.5 shrink-0">
+            <span className="font-mono text-[11px] text-zinc-500 truncate">
+              App / Settings / Billing
+            </span>
+            <span className="font-mono text-[11px] text-zinc-500 shrink-0">
+              {activePersona.tier} · ${activePersona.monthlySpendUsd}/mo
+            </span>
+          </div>
+
+          <div className="flex-1 min-h-0 h-[490px] lg:h-auto flex items-stretch justify-center">
             {personaTelemetry ? (
               <ChurnModal
                 key={`${activePersona.id}-${runCounter}`}
@@ -415,8 +287,143 @@ export function PlaygroundSection({ className }: PlaygroundSectionProps) {
             ) : (
               <div
                 aria-hidden="true"
-                className="w-full h-full rounded-xl border border-zinc-800 bg-[#0a0a0a]"
+                className="w-full h-full max-h-[510px] rounded-xl border border-zinc-800/90 bg-[#0a0a0a]"
               />
+            )}
+          </div>
+        </div>
+
+        {/* Right Pane: Sample Prompt Bar + Tabbed Engine Inspector */}
+        <div className="lg:col-span-6 flex flex-col bg-[#0c0c0e] lg:h-[560px] min-w-0">
+          {/* 1-Click Sample Prompt Bar */}
+          <div className="border-b border-zinc-800/80 px-4 py-3 flex items-center justify-between gap-3 bg-zinc-950/40 shrink-0">
+            <p className="text-xs text-zinc-300 truncate min-w-0">
+              &ldquo;{activePersona.suggestedPrompt}&rdquo;
+            </p>
+            <button
+              type="button"
+              disabled={resolveResponse !== null}
+              onClick={() => handleSendPersonaPrompt(activePersona.suggestedPrompt)}
+              className="shrink-0 inline-flex items-center gap-1.5 rounded-md bg-zinc-100 px-3 py-1.5 text-xs font-medium text-zinc-950 hover:bg-white disabled:opacity-45 disabled:cursor-not-allowed transition-colors cursor-pointer"
+            >
+              <span>Send sample reply</span>
+              <ArrowRight className="h-3.5 w-3.5" />
+            </button>
+          </div>
+
+          {/* Inspector Tabs */}
+          <div className="border-b border-zinc-800/80 px-4 flex items-center gap-5 overflow-x-auto shrink-0">
+            {(
+              [
+                { id: "status", label: "Engine Status" },
+                { id: "telemetry", label: "Telemetry JSON" },
+                { id: "stripe", label: "Stripe v17 Payload" },
+              ] as const
+            ).map((tab) => {
+              const active = inspectorTab === tab.id;
+              return (
+                <button
+                  key={tab.id}
+                  type="button"
+                  onClick={() => setInspectorTab(tab.id)}
+                  className={
+                    active
+                      ? "border-b-2 border-zinc-100 py-2.5 text-xs font-medium text-zinc-100 whitespace-nowrap cursor-pointer"
+                      : "border-b-2 border-transparent py-2.5 text-xs font-medium text-zinc-400 hover:text-zinc-200 whitespace-nowrap transition-colors cursor-pointer"
+                  }
+                >
+                  {tab.label}
+                </button>
+              );
+            })}
+          </div>
+
+          {/* Monochrome Status Strip */}
+          <div className="border-b border-zinc-800/80 px-4 py-2 flex items-center gap-2 flex-wrap shrink-0">
+            <span className="rounded-md border border-zinc-800 bg-zinc-900/80 px-2 py-0.5 font-mono text-[11px] text-zinc-300 tabular-nums">
+              Turn-1: {turn1LatencyMs}ms
+            </span>
+            <span className="rounded-md border border-zinc-800 bg-zinc-900/80 px-2 py-0.5 font-mono text-[11px] text-zinc-300">
+              Policy-Bound
+            </span>
+            <span className="rounded-md border border-zinc-800 bg-zinc-900/80 px-2 py-0.5 font-mono text-[11px] text-zinc-400">
+              Sandbox Simulated
+            </span>
+          </div>
+
+          {/* Scrollable Code Output Area */}
+          <div className="flex-1 min-h-0 overflow-y-auto font-mono text-xs p-5 leading-relaxed">
+            {inspectorTab === "status" && (
+              <div className="space-y-5">
+                <div>
+                  <div className="mb-2 text-[10px] font-medium uppercase tracking-wider text-zinc-500">
+                    Classification JSON
+                  </div>
+                  <pre className="whitespace-pre-wrap break-words text-zinc-300">
+                    {statusJsonPreview}
+                  </pre>
+                </div>
+                <div className="border-t border-zinc-800/80 pt-4">
+                  <div className="mb-2 text-[10px] font-medium uppercase tracking-wider text-zinc-500">
+                    Stripe v17 Execution
+                  </div>
+                  <pre
+                    className={
+                      hasStripePayload
+                        ? "whitespace-pre-wrap break-words text-emerald-400/90"
+                        : "whitespace-pre-wrap break-words text-zinc-500"
+                    }
+                  >
+                    {stripeSnippet}
+                  </pre>
+                </div>
+              </div>
+            )}
+
+            {inspectorTab === "telemetry" && (
+              <div>
+                <div className="mb-2 text-[10px] font-medium uppercase tracking-wider text-zinc-500">
+                  POST /api/demo/start Payload
+                </div>
+                <pre className="whitespace-pre-wrap break-words text-zinc-300">
+                  {telemetryJsonPreview}
+                </pre>
+              </div>
+            )}
+
+            {inspectorTab === "stripe" && (
+              <div className="space-y-5">
+                <div>
+                  <div className="mb-2 text-[10px] font-medium uppercase tracking-wider text-zinc-500">
+                    Python SDK v17 Mutation Preview
+                  </div>
+                  <pre
+                    className={
+                      hasStripePayload
+                        ? "whitespace-pre-wrap break-words text-emerald-400/90"
+                        : "whitespace-pre-wrap break-words text-zinc-500"
+                    }
+                  >
+                    {stripeSnippet}
+                  </pre>
+                </div>
+                <div className="border-t border-zinc-800/80 pt-4">
+                  <div className="mb-2 text-[10px] font-medium uppercase tracking-wider text-zinc-500">
+                    Simulated /api/demo/resolve Response
+                  </div>
+                  <pre
+                    className={
+                      resolveResponse
+                        ? "whitespace-pre-wrap break-words text-zinc-300"
+                        : "whitespace-pre-wrap break-words text-zinc-500"
+                    }
+                  >
+                    {resolveResponse
+                      ? JSON.stringify(resolveResponse, null, 2)
+                      : "// Accept or decline an offer in the modal to inspect the resolved payload."}
+                  </pre>
+                </div>
+              </div>
             )}
           </div>
         </div>

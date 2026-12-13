@@ -827,8 +827,13 @@ export function ChurnModal({
     !isSending &&
     messages.length > 0;
 
+  const rootContainerClass =
+    transport === "playground"
+      ? "flex flex-col w-full h-full max-h-[510px] min-w-0 overflow-hidden rounded-xl border border-zinc-800/90 bg-[#0a0a0a] text-zinc-100 shadow-xl"
+      : "flex flex-col w-full h-full max-w-[520px] max-h-[720px] min-w-0 overflow-hidden rounded-xl border border-zinc-800 bg-[#0a0a0a] text-zinc-100 shadow-2xl";
+
   return (
-    <div className="flex flex-col w-full h-full max-w-[520px] max-h-[720px] min-w-0 overflow-hidden rounded-xl border border-zinc-800 bg-[#0a0a0a] text-zinc-100 shadow-2xl">
+    <div className={rootContainerClass}>
       {/* Header */}
       <header className="shrink-0 border-b border-zinc-800 px-4 py-3 flex items-center justify-between gap-3 bg-[#0a0a0a]">
         <div className="flex items-center gap-2.5 min-w-0 flex-wrap">

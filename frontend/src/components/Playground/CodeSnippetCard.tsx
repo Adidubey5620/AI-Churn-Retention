@@ -3,9 +3,9 @@
 import React, { useCallback, useState } from "react";
 import { Check, Copy } from "lucide-react";
 
-const EMBED_SNIPPET = `<script src="https://cdn.churnrescue.com/v1/churn-rescue.min.js" data-api-key="cr_live_..." data-cancel-selector="#cancel-btn"></script>
+const EMBED_SNIPPET = `<script src="https://cdn.churnrescue.com/v1/churn-rescue.min.js"></script>
 <script>
-  window.ChurnRescue.init({ stripeCustomerId: "cus_DemoPlayground01", subscriptionTier: "Team Plan", monthlySpendUsd: 149 });
+  window.ChurnRescue.init({ apiKey: "cr_live_...", cancelSelector: "#cancel-btn", stripeCustomerId: "cus_DemoPlayground01", tier: "Team Plan", lastActive: "2026-12-01", monthlySpendUsd: 149 });
 </script>`;
 
 export interface CodeSnippetCardProps {
@@ -29,16 +29,16 @@ export function CodeSnippetCard({ className }: CodeSnippetCardProps) {
     <div
       className={
         className
-          ? `bg-[#0c0c0e] text-zinc-100 border border-zinc-800/90 rounded-xl shadow-[0_8px_24px_rgba(9,9,11,0.08)] overflow-hidden ${className}`
-          : "bg-[#0c0c0e] text-zinc-100 border border-zinc-800/90 rounded-xl shadow-[0_8px_24px_rgba(9,9,11,0.08)] overflow-hidden"
+          ? `bg-[#0c0c0e] text-zinc-100 border border-zinc-800/80 rounded-2xl shadow-[0_20px_60px_-24px_rgba(0,0,0,0.75)] overflow-hidden ${className}`
+          : "bg-[#0c0c0e] text-zinc-100 border border-zinc-800/80 rounded-2xl shadow-[0_20px_60px_-24px_rgba(0,0,0,0.75)] overflow-hidden"
       }
     >
-      <div className="border-b border-zinc-800/80 px-4 py-2.5 flex items-center justify-between">
-        <span className="font-mono text-xs text-zinc-300">index.html</span>
+      <div className="border-b border-zinc-800/80 bg-zinc-950/70 px-4 py-2.5 flex items-center justify-between">
+        <span className="font-mono text-xs text-zinc-400">index.html</span>
         <button
           type="button"
           onClick={() => void handleCopy()}
-          className="inline-flex items-center gap-1.5 rounded-md border border-zinc-800 bg-zinc-900 px-2.5 py-1 font-mono text-[11px] text-zinc-300 hover:bg-zinc-800 hover:text-zinc-100 transition-colors cursor-pointer"
+          className="inline-flex items-center gap-1.5 rounded-md border border-zinc-800 bg-zinc-900 px-2.5 py-1 font-mono text-[11px] text-zinc-300 hover:bg-zinc-800 hover:text-zinc-50 transition-colors cursor-pointer"
         >
           {copied ? (
             <>
@@ -53,7 +53,7 @@ export function CodeSnippetCard({ className }: CodeSnippetCardProps) {
           )}
         </button>
       </div>
-      <pre className="overflow-x-auto p-5 font-mono text-xs leading-relaxed text-zinc-200">
+      <pre className="overflow-x-auto p-5 font-mono text-xs leading-relaxed text-zinc-300">
         <code>{EMBED_SNIPPET}</code>
       </pre>
     </div>

@@ -40,7 +40,7 @@ flowchart LR
 
 ### Request Lifecycle
 
-1. **Pre-warm (`window.ChurnRescue.init`):** Mounts a hidden `<iframe src="${modalOrigin}/embed">` (`visibility: hidden`, `aria-hidden="true"`) with zero query parameters—no database session is created until the modal actually opens.
+1. **Pre-warm (`window.ChurnRescue.init`):** Mounts a hidden `<iframe src="${modalOrigin}/embed">` (`visibility: hidden`, `aria-hidden="true"`) with zero query parameters-no database session is created until the modal actually opens.
 2. **Intercept (`open()`):** Shows the modal, renders the matching Turn-1 greeting optimistically on the client, and calls `POST /api/session/start` in the background.
 3. **Conversation (`POST /api/session/{session_id}/message`):** Stores the subscriber's message (truncated to 2,000 characters), passes telemetry + conversation history (up to `5` exchanges) to Gemini, runs deterministic policy routing & truth overrides, and persists sanitized classification JSON into `session_messages.gemini_raw`.
 4. **Resolution or Dismissal:**
@@ -240,7 +240,7 @@ Open a new terminal in `frontend/`:
    NEXT_PUBLIC_API_BASE_URL=http://127.0.0.1:8000
    NEXT_PUBLIC_STRIPE_PK=pk_test_replace_with_your_stripe_publishable_key
 
-   # Server-only Playground Demo Proxy (NEVER prefix with NEXT_PUBLIC_ — read by /api/demo/* routes only)
+   # Server-only Playground Demo Proxy (NEVER prefix with NEXT_PUBLIC_ - read by /api/demo/* routes only)
    BACKEND_API_URL=http://127.0.0.1:8000
    DEMO_TENANT_API_KEY=churn-rescue-dev-key-12345
    DEMO_ALLOWED_ORIGIN=http://localhost:3000
