@@ -16,6 +16,7 @@ from slowapi.util import get_remote_address
 from app.api.auth import router as auth_router
 from app.api.connect import router as connect_router
 from app.api.health import router as health_router
+from app.api.portal import router as portal_router
 from app.api.session import router as session_router
 from app.api.webhook import router as webhook_router
 from app.config import settings
@@ -77,7 +78,7 @@ def create_app() -> FastAPI:
         CORSMiddleware,
         allow_origins=settings.parsed_cors_origins,
         allow_credentials=True,
-        allow_methods=["GET", "POST", "OPTIONS"],
+        allow_methods=["GET", "POST", "PATCH", "PUT", "OPTIONS"],
         allow_headers=["*"],
     )
 
@@ -94,6 +95,7 @@ def create_app() -> FastAPI:
     app.include_router(health_router)
     app.include_router(auth_router)
     app.include_router(connect_router)
+    app.include_router(portal_router)
     app.include_router(session_router)
     app.include_router(webhook_router)
 
