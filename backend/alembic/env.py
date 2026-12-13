@@ -13,8 +13,9 @@ from sqlalchemy.ext.asyncio import async_engine_from_config
 from app.config import settings
 from app.database import Base
 from app.models import commission as _commission_models  # noqa: F401
-from app.models import session as _session_models  # noqa: F401
-from app.models import tenant as _tenant_models    # noqa: F401
+from app.models import founder as _founder_models        # noqa: F401
+from app.models import session as _session_models        # noqa: F401
+from app.models import tenant as _tenant_models          # noqa: F401
 
 config = context.config
 

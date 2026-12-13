@@ -46,6 +46,7 @@ async def seed() -> None:
     onboarding_url = "https://cal.com/acme-analytics/onboarding"
     max_trial_extension_days = 21
     offer_policy = TenantOfferPolicy().model_dump(mode="json")
+    api_key_prefix = TEST_API_KEY[:12]
 
     async with session_factory() as db:
         # Check if already seeded
@@ -54,6 +55,7 @@ async def seed() -> None:
         existing = result.scalar_one_or_none()
 
         if existing:
+            existing.api_key_prefix = api_key_prefix
             existing.allowed_origins = TEST_ORIGINS
             existing.lite_price_id = lite_price_id
             existing.lite_plan_name = lite_plan_name
@@ -64,6 +66,7 @@ async def seed() -> None:
             await db.commit()
             await db.refresh(existing)
             print(f"[seed] Test tenant already exists: {existing.id}")
+            print(f"[seed] api_key_prefix: {existing.api_key_prefix}")
             print(f"[seed] Updated allowed_origins: {existing.allowed_origins}")
             print(f"[seed] lite_price_id: {existing.lite_price_id}")
             print(f"[seed] lite_plan_name: {existing.lite_plan_name}")
@@ -76,6 +79,7 @@ async def seed() -> None:
             tenant = Tenant(
                 company_name=TEST_COMPANY,
                 api_key_hash=hash_api_key(TEST_API_KEY),
+                api_key_prefix=api_key_prefix,
                 allowed_origins=TEST_ORIGINS,
                 stripe_connect=False,
                 lite_price_id=lite_price_id,

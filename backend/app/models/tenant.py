@@ -35,11 +35,35 @@ class Tenant(Base):
     api_key_hash: Mapped[str] = mapped_column(
         String(255), nullable=False, unique=True
     )
+    api_key_prefix: Mapped[str | None] = mapped_column(
+        String(32), nullable=True, default=None
+    )
     allowed_origins: Mapped[list[str]] = mapped_column(
         ARRAY(Text), nullable=False, server_default="{}"
     )
     stripe_connect: Mapped[bool] = mapped_column(
         Boolean, nullable=False, default=False
+    )
+    stripe_account_id: Mapped[str | None] = mapped_column(
+        String(255), nullable=True, unique=True, default=None
+    )
+    stripe_connect_status: Mapped[str] = mapped_column(
+        String(20),
+        nullable=False,
+        default="NOT_CONNECTED",
+        server_default=text("'NOT_CONNECTED'"),
+    )
+    billing_customer_id: Mapped[str | None] = mapped_column(
+        String(255), nullable=True, default=None
+    )
+    billing_subscription_id: Mapped[str | None] = mapped_column(
+        String(255), nullable=True, default=None
+    )
+    billing_status: Mapped[str] = mapped_column(
+        String(20),
+        nullable=False,
+        default="INACTIVE",
+        server_default=text("'INACTIVE'"),
     )
     lite_price_id: Mapped[str | None] = mapped_column(
         String(255), nullable=True, default=None
