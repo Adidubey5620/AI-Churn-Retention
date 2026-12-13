@@ -453,6 +453,7 @@ async def resolve_session(
             trial_extension_days=trial_days,
             max_trial_extension_days=tenant.max_trial_extension_days,
             onboarding_url=tenant.onboarding_url,
+            stripe_account=tenant.stripe_account_id,
         )
     except NoActiveSubscriptionError as exc:
         log.warning(

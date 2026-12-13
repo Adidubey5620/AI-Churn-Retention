@@ -133,6 +133,7 @@ async def create_saved_attribution(
     now = _utc_now()
     existing_result = await db.execute(
         select(SavedAttribution).where(
+            SavedAttribution.tenant_id == tenant_id,
             SavedAttribution.stripe_subscription_id == stripe_subscription_id,
             SavedAttribution.status == "ACTIVE",
         )
@@ -179,6 +180,7 @@ async def process_invoice_payment_succeeded(
     *,
     event_id: str,
     invoice_obj: Mapping[str, Any],
+    tenant_id: UUID | None = None,
 ) -> tuple[WebhookActionTaken, bool, int | None]:
     """Process invoice.payment_succeeded for 3-cycle 10% commission attribution."""
     invoice_map = _to_mapping(invoice_obj)
@@ -222,13 +224,17 @@ async def process_invoice_payment_succeeded(
         )
         return "ignored", False, None
 
+    attr_clauses = [
+        SavedAttribution.stripe_subscription_id == stripe_subscription_id,
+        SavedAttribution.status == "ACTIVE",
+        SavedAttribution.cycles_billed < SavedAttribution.cycles_total,
+    ]
+    if tenant_id is not None:
+        attr_clauses.append(SavedAttribution.tenant_id == tenant_id)
+
     attr_result = await db.execute(
         select(SavedAttribution)
-        .where(
-            SavedAttribution.stripe_subscription_id == stripe_subscription_id,
-            SavedAttribution.status == "ACTIVE",
-            SavedAttribution.cycles_billed < SavedAttribution.cycles_total,
-        )
+        .where(*attr_clauses)
         .order_by(SavedAttribution.created_at.desc())
         .limit(1)
     )
@@ -296,17 +302,22 @@ async def process_subscription_deleted(
     db: AsyncSession,
     *,
     subscription_id: str,
+    tenant_id: UUID | None = None,
 ) -> Literal["marked_churned", "ignored"]:
     """Mark any ACTIVE attribution for a deleted Stripe subscription as CHURNED."""
     cleaned_sub_id = subscription_id.strip()
     if not cleaned_sub_id:
         return "ignored"
 
+    clauses = [
+        SavedAttribution.stripe_subscription_id == cleaned_sub_id,
+        SavedAttribution.status == "ACTIVE",
+    ]
+    if tenant_id is not None:
+        clauses.append(SavedAttribution.tenant_id == tenant_id)
+
     result = await db.execute(
-        select(SavedAttribution).where(
-            SavedAttribution.stripe_subscription_id == cleaned_sub_id,
-            SavedAttribution.status == "ACTIVE",
-        )
+        select(SavedAttribution).where(*clauses)
     )
     active_attributions = result.scalars().all()
     if not active_attributions:

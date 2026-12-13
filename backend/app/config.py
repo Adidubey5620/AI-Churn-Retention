@@ -16,6 +16,7 @@ class Settings(BaseSettings):
     GEMINI_API_KEY: str
     STRIPE_SECRET_KEY: str
     STRIPE_WEBHOOK_SECRET: str = ""
+    STRIPE_CONNECT_WEBHOOK_SECRET: str = ""
     STRIPE_CONNECT_CLIENT_ID: str = ""
     STRIPE_CONNECT_REDIRECT_URI: str = ""
     FRONTEND_APP_URL: str = "http://localhost:3000"

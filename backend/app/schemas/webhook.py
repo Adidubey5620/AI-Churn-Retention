@@ -20,6 +20,8 @@ class WebhookAckResponse(BaseModel):
         "deferred_zero_invoice",
         "duplicate_ignored",
         "marked_churned",
+        "billing_updated",
+        "connect_disconnected",
         "ignored",
     ]
     duplicate: bool = False
