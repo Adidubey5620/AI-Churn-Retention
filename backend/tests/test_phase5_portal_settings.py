@@ -103,7 +103,16 @@ class _PortalFakeDb:
         sql = str(stmt)
         where = getattr(stmt, "whereclause", None)
         if "FROM founder_users" in sql:
-            return self._result([f for f in self.founders if _eval_where(f, where)])
+            matched_founders = [f for f in self.founders if _eval_where(f, where)]
+            if "JOIN tenants" in sql:
+                pairs = [
+                    (f, t)
+                    for f in matched_founders
+                    for t in self.tenants
+                    if t.id == f.tenant_id
+                ]
+                return SimpleNamespace(first=lambda: pairs[0] if pairs else None)
+            return self._result(matched_founders)
         if "FROM tenants" in sql:
             return self._result([t for t in self.tenants if _eval_where(t, where)])
         return self._result([])

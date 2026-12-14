@@ -9,6 +9,7 @@ from sqlalchemy import (
     ARRAY,
     Boolean,
     DateTime,
+    Index,
     Integer,
     JSON,
     Numeric,
@@ -27,6 +28,10 @@ class Tenant(Base):
     """Tenant ORM model — each tenant holds an API key for the embed snippet."""
 
     __tablename__ = "tenants"
+    __table_args__ = (
+        Index("idx_tenants_api_key_prefix", "api_key_prefix"),
+        Index("idx_tenants_billing_subscription_id", "billing_subscription_id"),
+    )
 
     id: Mapped[uuid.UUID] = mapped_column(
         UUID(as_uuid=True), primary_key=True, default=uuid.uuid4

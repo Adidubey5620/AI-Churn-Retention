@@ -22,6 +22,10 @@ class Settings(BaseSettings):
     STRIPE_PLATFORM_PRICE_ID: str = ""
     FRONTEND_APP_URL: str = "http://localhost:3000"
     SESSION_SECRET: str
+    ENVIRONMENT: str = "development"
+    RATE_LIMIT_ENABLED: bool = True
+    SESSION_RATE_LIMIT: str = "30/minute"
+    WORKSPACE_RATE_LIMIT: str = "10/minute"
     CLERK_JWT_KEY: str = ""
     CLERK_JWKS_URL: str = ""
     CLERK_ISSUER: str = ""

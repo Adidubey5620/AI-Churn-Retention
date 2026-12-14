@@ -11,12 +11,11 @@ from uuid import UUID
 
 import structlog
 from fastapi import APIRouter, Depends, HTTPException, Request, status
-from slowapi import Limiter
-from slowapi.util import get_remote_address
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
+from app.config import settings
 from app.database import get_db
 from app.models.session import ChurnSession, SessionMessage
 from app.models.tenant import Tenant
@@ -40,10 +39,10 @@ from app.services.stripe_engine import (
     resolve_stripe_action,
 )
 from app.services.telemetry import build_opening_message, build_telemetry_context
+from app.utils.rate_limit import limiter
 from app.utils.security import get_current_tenant
 
 logger = structlog.get_logger(__name__)
-limiter = Limiter(key_func=get_remote_address)
 
 router = APIRouter(prefix="/api/session", tags=["session"])
 
@@ -64,13 +63,39 @@ def _get_session_expiry() -> datetime:
     return datetime.now(tz=timezone.utc) + timedelta(minutes=SESSION_EXPIRY_MINUTES)
 
 
+def resolve_tenant_stripe_account(tenant: Tenant) -> str | None:
+    """Return connected stripe_account_id or fail closed outside local development."""
+    if tenant.stripe_connect_status == "CONNECTED" and tenant.stripe_account_id:
+        return tenant.stripe_account_id
+
+    if (
+        settings.ENVIRONMENT.strip().lower() == "development"
+        and tenant.stripe_account_id is None
+        and tenant.stripe_connect_status != "DISCONNECTED"
+    ):
+        return None
+
+    logger.warning(
+        "stripe_connect_required_blocked",
+        tenant_id=str(tenant.id),
+        environment=settings.ENVIRONMENT,
+        stripe_connect_status=tenant.stripe_connect_status,
+    )
+    raise HTTPException(
+        status_code=status.HTTP_403_FORBIDDEN,
+        detail="Stripe Connect account is not connected for this workspace.",
+    )
+
+
 async def _get_active_session(
     session_id: UUID,
     tenant: Tenant,
     db: AsyncSession,
+    *,
+    for_update: bool = False,
 ) -> ChurnSession:
     """Fetch a ChurnSession by ID, verify it belongs to the tenant, and is ACTIVE."""
-    result = await db.execute(
+    stmt = (
         select(ChurnSession)
         .options(selectinload(ChurnSession.messages))
         .where(
@@ -78,6 +103,10 @@ async def _get_active_session(
             ChurnSession.tenant_id == tenant.id,
         )
     )
+    if for_update:
+        stmt = stmt.with_for_update()
+
+    result = await db.execute(stmt)
     session = result.scalar_one_or_none()
 
     if not session:
@@ -108,7 +137,7 @@ async def _get_active_session(
 # POST /api/session/start
 # ---------------------------------------------------------------------------
 @router.post("/start", response_model=SessionStartResponse, status_code=201)
-@limiter.limit("10/minute")
+@limiter.limit(lambda: settings.SESSION_RATE_LIMIT)
 async def start_session(
     request: Request,
     body: SessionStartRequest,
@@ -191,7 +220,7 @@ async def start_session(
 # POST /api/session/{session_id}/message
 # ---------------------------------------------------------------------------
 @router.post("/{session_id}/message", response_model=MessageResponse)
-@limiter.limit("10/minute")
+@limiter.limit(lambda: settings.SESSION_RATE_LIMIT)
 async def send_message(
     request: Request,
     session_id: UUID,
@@ -368,7 +397,7 @@ def _action_params_from_dict(action: dict[str, object]) -> tuple[int, int, int, 
 # POST /api/session/{session_id}/resolve — Phase 2 + Phase 4A/4A.1 Stripe Execution
 # ---------------------------------------------------------------------------
 @router.post("/{session_id}/resolve", response_model=ResolveResponse)
-@limiter.limit("10/minute")
+@limiter.limit(lambda: settings.SESSION_RATE_LIMIT)
 async def resolve_session(
     request: Request,
     session_id: UUID,
@@ -385,7 +414,7 @@ async def resolve_session(
     )
     log.info("session_resolve_requested")
 
-    session = await _get_active_session(session_id, tenant, db)
+    session = await _get_active_session(session_id, tenant, db, for_update=True)
 
     if not session.intent:
         raise HTTPException(
@@ -437,6 +466,7 @@ async def resolve_session(
     pause_months, discount_percent, discount_months, trial_days = (
         _action_params_from_dict(chosen_action)
     )
+    stripe_account = resolve_tenant_stripe_account(tenant)
 
     try:
         result = await resolve_stripe_action(
@@ -453,7 +483,7 @@ async def resolve_session(
             trial_extension_days=trial_days,
             max_trial_extension_days=tenant.max_trial_extension_days,
             onboarding_url=tenant.onboarding_url,
-            stripe_account=tenant.stripe_account_id,
+            stripe_account=stripe_account,
         )
     except NoActiveSubscriptionError as exc:
         log.warning(
@@ -533,7 +563,7 @@ async def resolve_session(
 # POST /api/session/{session_id}/expire — Phase 3 Modal Dismissal Cleanup
 # ---------------------------------------------------------------------------
 @router.post("/{session_id}/expire", response_model=ExpireResponse)
-@limiter.limit("10/minute")
+@limiter.limit(lambda: settings.SESSION_RATE_LIMIT)
 async def expire_session(
     request: Request,
     session_id: UUID,

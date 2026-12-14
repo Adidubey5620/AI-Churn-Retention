@@ -118,8 +118,18 @@ class _AuthFakeDb:
         sql = str(stmt)
         where = getattr(stmt, "whereclause", None)
         if "FROM founder_users" in sql:
-            pool = self.founders + [o for o in self.pending if isinstance(o, FounderUser)]
-            return self._scalar_result([f for f in pool if _eval_where(f, where)])
+            founder_pool = self.founders + [o for o in self.pending if isinstance(o, FounderUser)]
+            matched_founders = [f for f in founder_pool if _eval_where(f, where)]
+            if "JOIN tenants" in sql:
+                tenant_pool = self.tenants + [o for o in self.pending if isinstance(o, Tenant)]
+                pairs = [
+                    (f, t)
+                    for f in matched_founders
+                    for t in tenant_pool
+                    if t.id == f.tenant_id
+                ]
+                return SimpleNamespace(first=lambda: pairs[0] if pairs else None)
+            return self._scalar_result(matched_founders)
         if "FROM tenants" in sql:
             pool = self.tenants + [o for o in self.pending if isinstance(o, Tenant)]
             return self._scalar_result([t for t in pool if _eval_where(t, where)])

@@ -210,10 +210,17 @@ def _subscription_mrr(sub: Any) -> int:
     return int(plan_amount) * int(quantity)
 
 
-def _stripe_account_kwargs(stripe_account: str | None) -> dict[str, str]:
-    """Return {'stripe_account': ...} only when a non-empty connected account is set."""
-    cleaned = stripe_account.strip() if stripe_account else ""
-    return {"stripe_account": cleaned} if cleaned else {}
+def _stripe_request_kwargs(
+    stripe_account: str | None = None,
+    idempotency_key: str | None = None,
+) -> dict[str, str]:
+    """Return optional Stripe SDK request kwargs, omitting empty values."""
+    kwargs: dict[str, str] = {}
+    if stripe_account and stripe_account.strip():
+        kwargs["stripe_account"] = stripe_account.strip()
+    if idempotency_key and idempotency_key.strip():
+        kwargs["idempotency_key"] = idempotency_key.strip()
+    return kwargs
 
 
 async def resolve_subscription_id(
@@ -227,7 +234,7 @@ async def resolve_subscription_id(
         customer=stripe_customer_id,
         status="all",
         limit=10,
-        **_stripe_account_kwargs(stripe_account),
+        **_stripe_request_kwargs(stripe_account=stripe_account),
     )
     eligible = [
         sub
@@ -263,9 +270,12 @@ async def execute_pause(
             "resumes_at": int(resume_date.timestamp()),
         },
     }
-    if idempotency_key:
-        params["idempotency_key"] = idempotency_key
-    params.update(_stripe_account_kwargs(stripe_account))
+    params.update(
+        _stripe_request_kwargs(
+            stripe_account=stripe_account,
+            idempotency_key=idempotency_key,
+        )
+    )
 
     return await stripe.Subscription.modify_async(stripe_subscription_id, **params)
 
@@ -277,6 +287,7 @@ async def execute_discount(
     *,
     session_id: str | None = None,
     stripe_account: str | None = None,
+    idempotency_key: str | None = None,
 ) -> stripe.Subscription:
     """Create a repeating Stripe coupon and attach it using SDK v17 discounts syntax."""
     stripe.api_key = settings.STRIPE_SECRET_KEY
@@ -286,7 +297,17 @@ async def execute_discount(
     clamped_months = max(
         DISCOUNT_MIN_MONTHS, min(int(duration_months), DISCOUNT_MAX_MONTHS)
     )
-    account_kwargs = _stripe_account_kwargs(stripe_account)
+
+    if idempotency_key and idempotency_key.strip():
+        base_key = idempotency_key.strip()
+        coupon_key: str | None = f"{base_key}:coupon"
+        sub_key: str | None = f"{base_key}:sub"
+    elif session_id:
+        coupon_key = f"{session_id}:coupon"
+        sub_key = f"{session_id}:discount"
+    else:
+        coupon_key = None
+        sub_key = None
 
     coupon_params: dict[str, Any] = {
         "percent_off": clamped_percent,
@@ -294,18 +315,24 @@ async def execute_discount(
         "duration_in_months": clamped_months,
         "name": f"Churn-Rescue {clamped_percent}% off for {clamped_months}mo",
     }
-    if session_id:
-        coupon_params["idempotency_key"] = f"{session_id}:coupon"
-    coupon_params.update(account_kwargs)
+    coupon_params.update(
+        _stripe_request_kwargs(
+            stripe_account=stripe_account,
+            idempotency_key=coupon_key,
+        )
+    )
 
     coupon = await stripe.Coupon.create_async(**coupon_params)
 
     modify_params: dict[str, Any] = {
         "discounts": [{"coupon": coupon.id}],
     }
-    if session_id:
-        modify_params["idempotency_key"] = f"{session_id}:discount"
-    modify_params.update(account_kwargs)
+    modify_params.update(
+        _stripe_request_kwargs(
+            stripe_account=stripe_account,
+            idempotency_key=sub_key,
+        )
+    )
 
     return await stripe.Subscription.modify_async(
         stripe_subscription_id, **modify_params
@@ -321,9 +348,9 @@ async def apply_downsell(
 ) -> stripe.Subscription:
     """Switch subscription item to tenant's configured Lite price without proration."""
     stripe.api_key = settings.STRIPE_SECRET_KEY
-    account_kwargs = _stripe_account_kwargs(stripe_account)
     sub = await stripe.Subscription.retrieve_async(
-        stripe_subscription_id, **account_kwargs
+        stripe_subscription_id,
+        **_stripe_request_kwargs(stripe_account=stripe_account),
     )
     first_item = sub["items"]["data"][0]  # Always index dict-style (never sub.items)
     item_id = first_item["id"]
@@ -336,9 +363,12 @@ async def apply_downsell(
         "items": [{"id": item_id, "price": lite_price_id}],
         "proration_behavior": "none",
     }
-    if idempotency_key:
-        params["idempotency_key"] = idempotency_key
-    params.update(account_kwargs)
+    params.update(
+        _stripe_request_kwargs(
+            stripe_account=stripe_account,
+            idempotency_key=idempotency_key,
+        )
+    )
 
     return await stripe.Subscription.modify_async(stripe_subscription_id, **params)
 
@@ -354,10 +384,10 @@ async def apply_trial_extension(
     """Extend trial_end from max(now, existing_trial_end) without proration."""
     stripe.api_key = settings.STRIPE_SECRET_KEY
     clamped_days = max(TRIAL_MIN_DAYS, min(int(extension_days), int(max_days)))
-    account_kwargs = _stripe_account_kwargs(stripe_account)
 
     sub = await stripe.Subscription.retrieve_async(
-        stripe_subscription_id, **account_kwargs
+        stripe_subscription_id,
+        **_stripe_request_kwargs(stripe_account=stripe_account),
     )
     now_ts = int(datetime.now(tz=timezone.utc).timestamp())
     existing_trial_end = int(_get_attr_or_key(sub, "trial_end") or 0)
@@ -368,9 +398,12 @@ async def apply_trial_extension(
         "trial_end": new_ts,
         "proration_behavior": "none",
     }
-    if idempotency_key:
-        params["idempotency_key"] = idempotency_key
-    params.update(account_kwargs)
+    params.update(
+        _stripe_request_kwargs(
+            stripe_account=stripe_account,
+            idempotency_key=idempotency_key,
+        )
+    )
 
     return await stripe.Subscription.modify_async(stripe_subscription_id, **params)
 
@@ -384,9 +417,12 @@ async def execute_cancel(
     """Cancel subscription at the end of the current billing period (never immediate)."""
     stripe.api_key = settings.STRIPE_SECRET_KEY
     params: dict[str, Any] = {"cancel_at_period_end": True}
-    if idempotency_key:
-        params["idempotency_key"] = idempotency_key
-    params.update(_stripe_account_kwargs(stripe_account))
+    params.update(
+        _stripe_request_kwargs(
+            stripe_account=stripe_account,
+            idempotency_key=idempotency_key,
+        )
+    )
 
     return await stripe.Subscription.modify_async(stripe_subscription_id, **params)
 
@@ -407,8 +443,10 @@ async def resolve_stripe_action(
     max_trial_extension_days: int = 21,
     onboarding_url: str | None = None,
     stripe_account: str | None = None,
+    idempotency_key: str | None = None,
 ) -> StripeResolutionResult:
     """Route classified intent + user decision to Stripe with retry & compliance fallback."""
+    key_prefix = (idempotency_key.strip() if idempotency_key else "") or session_id
     sub_id = existing_subscription_id
     if not sub_id:
         sub_id = await _run_with_retry(
@@ -428,7 +466,7 @@ async def resolve_stripe_action(
                 lambda: execute_pause(
                     sub_id,
                     clamped_months,
-                    idempotency_key=f"{session_id}:pause",
+                    idempotency_key=f"{key_prefix}:pause",
                     stripe_account=stripe_account,
                 ),
                 action="pause_collection",
@@ -453,6 +491,7 @@ async def resolve_stripe_action(
                 sub_id=sub_id,
                 primary_error=exc,
                 stripe_account=stripe_account,
+                idempotency_key=idempotency_key,
             )
 
     # --- Discount accepted ---
@@ -471,6 +510,7 @@ async def resolve_stripe_action(
                     clamped_months,
                     session_id=session_id,
                     stripe_account=stripe_account,
+                    idempotency_key=idempotency_key,
                 ),
                 action="apply_coupon",
                 subscription_id=sub_id,
@@ -494,6 +534,7 @@ async def resolve_stripe_action(
                 sub_id=sub_id,
                 primary_error=exc,
                 stripe_account=stripe_account,
+                idempotency_key=idempotency_key,
             )
 
     # --- Downsell accepted (Offer 2) ---
@@ -516,7 +557,7 @@ async def resolve_stripe_action(
                 lambda: apply_downsell(
                     sub_id,
                     lite_price_id,
-                    idempotency_key=f"{session_id}:downsell",
+                    idempotency_key=f"{key_prefix}:downsell",
                     stripe_account=stripe_account,
                 ),
                 action="switch_price",
@@ -540,6 +581,7 @@ async def resolve_stripe_action(
                 sub_id=sub_id,
                 primary_error=exc,
                 stripe_account=stripe_account,
+                idempotency_key=idempotency_key,
             )
 
     # --- Trial extension accepted (Offer 3) ---
@@ -553,7 +595,7 @@ async def resolve_stripe_action(
                     sub_id,
                     clamped_days,
                     max_days=max_trial_extension_days,
-                    idempotency_key=f"{session_id}:trial_extension",
+                    idempotency_key=f"{key_prefix}:trial_extension",
                     stripe_account=stripe_account,
                 ),
                 action="extend_trial",
@@ -578,13 +620,14 @@ async def resolve_stripe_action(
                 sub_id=sub_id,
                 primary_error=exc,
                 stripe_account=stripe_account,
+                idempotency_key=idempotency_key,
             )
 
     # --- Decline retention offer OR direct PROCESS_CANCEL ---
     await _run_with_retry(
         lambda: execute_cancel(
             sub_id,
-            idempotency_key=f"{session_id}:cancel",
+            idempotency_key=f"{key_prefix}:cancel",
             stripe_account=stripe_account,
         ),
         action="cancel_at_period_end",
@@ -610,14 +653,16 @@ async def _execute_mandatory_fallback_cancel(
     sub_id: str,
     primary_error: StripeExecutionError,
     stripe_account: str | None = None,
+    idempotency_key: str | None = None,
 ) -> StripeResolutionResult:
     """Mandatory compliance fallback: cancel at period end if retention mutation fails."""
+    key_prefix = (idempotency_key.strip() if idempotency_key else "") or session_id
     error_log = dict(primary_error.error_log)
     try:
         await _run_with_retry(
             lambda: execute_cancel(
                 sub_id,
-                idempotency_key=f"{session_id}:fallback_cancel",
+                idempotency_key=f"{key_prefix}:fallback_cancel",
                 stripe_account=stripe_account,
             ),
             action="fallback_cancel_at_period_end",

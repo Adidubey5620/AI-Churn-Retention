@@ -8,10 +8,12 @@ from sqlalchemy import (
     DateTime,
     Float,
     ForeignKey,
+    Index,
     Integer,
     String,
     Text,
     func,
+    text,
 )
 from sqlalchemy.dialects.postgresql import JSON, UUID
 from sqlalchemy.orm import Mapped, mapped_column, relationship
@@ -23,6 +25,9 @@ class ChurnSession(Base):
     """Churn-rescue session ORM model."""
 
     __tablename__ = "churn_sessions"
+    __table_args__ = (
+        Index("idx_churn_sessions_tenant_created", "tenant_id", text("created_at DESC")),
+    )
 
     id: Mapped[uuid.UUID] = mapped_column(
         UUID(as_uuid=True), primary_key=True, default=uuid.uuid4

@@ -142,12 +142,14 @@ async def get_current_founder(
     claims: ClerkClaims = Depends(get_current_clerk_claims),
     db: AsyncSession = Depends(get_db),
 ) -> tuple[FounderUser, Tenant]:
-    """Resolve provisioned (FounderUser, Tenant) from verified Clerk claims."""
-    founder_result = await db.execute(
-        select(FounderUser).where(FounderUser.clerk_user_id == claims.clerk_user_id)
+    """Resolve provisioned (FounderUser, Tenant) in a single SQL JOIN."""
+    result = await db.execute(
+        select(FounderUser, Tenant)
+        .join(Tenant, FounderUser.tenant_id == Tenant.id)
+        .where(FounderUser.clerk_user_id == claims.clerk_user_id)
     )
-    founder = founder_result.scalar_one_or_none()
-    if founder is None:
+    row = result.first()
+    if row is None:
         logger.warning(
             "founder_workspace_not_provisioned",
             clerk_user_id=claims.clerk_user_id,
@@ -157,19 +159,4 @@ async def get_current_founder(
             detail="Workspace not provisioned",
         )
 
-    tenant_result = await db.execute(
-        select(Tenant).where(Tenant.id == founder.tenant_id)
-    )
-    tenant = tenant_result.scalar_one_or_none()
-    if tenant is None:
-        logger.warning(
-            "founder_tenant_missing",
-            founder_id=str(founder.id),
-            tenant_id=str(founder.tenant_id),
-        )
-        raise HTTPException(
-            status_code=status.HTTP_403_FORBIDDEN,
-            detail="Workspace not provisioned",
-        )
-
-    return founder, tenant
+    return row[0], row[1]

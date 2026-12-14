@@ -5,7 +5,7 @@ from __future__ import annotations
 import uuid
 from datetime import datetime, timezone
 
-from sqlalchemy import DateTime, ForeignKey, Index, Integer, String, func
+from sqlalchemy import DateTime, ForeignKey, Index, Integer, String, func, text
 from sqlalchemy.dialects.postgresql import UUID
 from sqlalchemy.orm import Mapped, mapped_column
 
@@ -23,6 +23,7 @@ class SavedAttribution(Base):
     __table_args__ = (
         Index("idx_saved_attributions_sub_status", "stripe_subscription_id", "status"),
         Index("idx_saved_attributions_tenant", "tenant_id"),
+        Index("idx_saved_attributions_tenant_status", "tenant_id", "status"),
     )
 
     id: Mapped[uuid.UUID] = mapped_column(
@@ -76,6 +77,7 @@ class CommissionLedger(Base):
     __table_args__ = (
         Index("idx_commission_ledger_attribution", "attribution_id"),
         Index("idx_commission_ledger_tenant", "tenant_id"),
+        Index("idx_commission_ledger_tenant_created", "tenant_id", text("created_at DESC")),
     )
 
     id: Mapped[uuid.UUID] = mapped_column(

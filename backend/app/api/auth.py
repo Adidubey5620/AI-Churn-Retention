@@ -2,12 +2,13 @@
 
 from __future__ import annotations
 
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, HTTPException, Request, status
 from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 import structlog
 
+from app.config import settings
 from app.database import get_db
 from app.models.founder import FounderUser
 from app.models.tenant import Tenant
@@ -20,6 +21,7 @@ from app.schemas.auth import (
 )
 from app.schemas.policy import TenantOfferPolicy
 from app.utils.clerk_auth import ClerkClaims, get_current_clerk_claims
+from app.utils.rate_limit import limiter
 from app.utils.security import generate_tenant_api_key
 
 logger = structlog.get_logger(__name__)
@@ -86,7 +88,9 @@ async def get_auth_me(
     response_model=WorkspaceCreateResponse,
     status_code=status.HTTP_201_CREATED,
 )
+@limiter.limit(lambda: settings.WORKSPACE_RATE_LIMIT)
 async def create_workspace(
+    request: Request,
     body: WorkspaceCreateRequest,
     claims: ClerkClaims = Depends(get_current_clerk_claims),
     db: AsyncSession = Depends(get_db),

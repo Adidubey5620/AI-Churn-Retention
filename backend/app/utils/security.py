@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 import secrets
 
 import bcrypt
@@ -21,7 +22,15 @@ def hash_api_key(api_key: str) -> str:
 
 def verify_api_key(api_key: str, hashed: str) -> bool:
     """Verify a plaintext API key against its bcrypt hash."""
-    return bcrypt.checkpw(api_key.encode("utf-8"), hashed.encode("utf-8"))
+    try:
+        return bcrypt.checkpw(api_key.encode("utf-8"), hashed.encode("utf-8"))
+    except ValueError:
+        return False
+
+
+async def verify_api_key_async(raw_key: str, key_hash: str) -> bool:
+    """Verify a plaintext API key against its bcrypt hash without blocking the event loop."""
+    return await asyncio.to_thread(verify_api_key, raw_key, key_hash)
 
 
 def generate_tenant_api_key() -> tuple[str, str, str]:
@@ -39,29 +48,52 @@ def _is_origin_allowed(origin: str, allowed_origins: list[str]) -> bool:
     return "*" in normalized_allowed or normalized_origin in normalized_allowed
 
 
+async def _find_matching_tenant(
+    x_api_key: str,
+    db: AsyncSession,
+) -> Tenant | None:
+    """Locate Tenant by indexed api_key_prefix first, falling back to prefixless legacy rows."""
+    candidate_prefixes = list(
+        dict.fromkeys(p for p in (x_api_key[:16], x_api_key[:12]) if p)
+    )
+    if candidate_prefixes:
+        prefixed_result = await db.execute(
+            select(Tenant).where(Tenant.api_key_prefix.in_(candidate_prefixes))
+        )
+        for tenant in prefixed_result.scalars().all():
+            if await verify_api_key_async(x_api_key, tenant.api_key_hash):
+                return tenant
+
+    legacy_result = await db.execute(
+        select(Tenant).where(Tenant.api_key_prefix.is_(None))
+    )
+    for tenant in legacy_result.scalars().all():
+        if await verify_api_key_async(x_api_key, tenant.api_key_hash):
+            return tenant
+
+    return None
+
+
 async def get_current_tenant(
     x_api_key: str = Header(..., alias="X-Api-Key"),
     origin: str | None = Header(default=None, alias="Origin"),
     db: AsyncSession = Depends(get_db),
 ) -> Tenant:
     """FastAPI dependency: authenticate X-Api-Key and enforce tenant allowed_origins."""
-    result = await db.execute(select(Tenant))
-    tenants = result.scalars().all()
-
-    for tenant in tenants:
-        if verify_api_key(x_api_key, tenant.api_key_hash):
-            if origin is not None and not _is_origin_allowed(origin, tenant.allowed_origins or []):
-                logger.warning(
-                    "tenant_origin_forbidden",
-                    tenant_id=str(tenant.id),
-                    origin=origin,
-                )
-                raise HTTPException(
-                    status_code=status.HTTP_403_FORBIDDEN,
-                    detail=f"Origin '{origin}' is not allowed for this API key",
-                )
-            logger.info("tenant_authenticated", tenant_id=str(tenant.id))
-            return tenant
+    tenant = await _find_matching_tenant(x_api_key, db)
+    if tenant is not None:
+        if origin is not None and not _is_origin_allowed(origin, tenant.allowed_origins or []):
+            logger.warning(
+                "tenant_origin_forbidden",
+                tenant_id=str(tenant.id),
+                origin=origin,
+            )
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail=f"Origin '{origin}' is not allowed for this API key",
+            )
+        logger.info("tenant_authenticated", tenant_id=str(tenant.id))
+        return tenant
 
     logger.warning("tenant_auth_failed", reason="no_matching_api_key")
     raise HTTPException(
