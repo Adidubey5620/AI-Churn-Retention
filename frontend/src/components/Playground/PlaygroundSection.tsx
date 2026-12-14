@@ -39,7 +39,6 @@ export function PlaygroundSection({ className }: PlaygroundSectionProps) {
   const [promptCounter, setPromptCounter] = useState<number>(0);
 
   const [sessionId, setSessionId] = useState<string | null>(null);
-  const [turn1LatencyMs, setTurn1LatencyMs] = useState<number>(0);
   const [classification, setClassification] =
     useState<IntentClassification | null>(null);
   const [resolveResponse, setResolveResponse] =
@@ -93,7 +92,6 @@ export function PlaygroundSection({ className }: PlaygroundSectionProps) {
     setRunCounter((n) => n + 1);
     setExternalPrompt(null);
     setSessionId(null);
-    setTurn1LatencyMs(0);
     setClassification(null);
     setResolveResponse(null);
     setStripeSnippet(DEFAULT_STRIPE_PREVIEW);
@@ -127,7 +125,6 @@ export function PlaygroundSection({ className }: PlaygroundSectionProps) {
     (event: PlaygroundLifecycleEvent) => {
       switch (event.type) {
         case "TURN_1_RENDERED":
-          setTurn1LatencyMs(event.latencyMs);
           break;
         case "SESSION_STARTED":
           setSessionId(event.sessionId);
@@ -340,8 +337,8 @@ export function PlaygroundSection({ className }: PlaygroundSectionProps) {
 
           {/* Monochrome Status Strip */}
           <div className="border-b border-zinc-800/80 px-4 py-2 flex items-center gap-2 flex-wrap shrink-0">
-            <span className="rounded-md border border-zinc-800 bg-zinc-900/80 px-2 py-0.5 font-mono text-[11px] text-zinc-300 tabular-nums">
-              Turn-1: {turn1LatencyMs}ms
+            <span className="rounded-md border border-zinc-800 bg-zinc-900/80 px-2 py-0.5 font-mono text-[11px] text-zinc-300">
+              Turn-1: Instant
             </span>
             <span className="rounded-md border border-zinc-800 bg-zinc-900/80 px-2 py-0.5 font-mono text-[11px] text-zinc-300">
               Policy-Bound
