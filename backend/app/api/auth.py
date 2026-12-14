@@ -22,7 +22,7 @@ from app.schemas.auth import (
 from app.schemas.policy import TenantOfferPolicy
 from app.utils.clerk_auth import ClerkClaims, get_current_clerk_claims
 from app.utils.rate_limit import limiter
-from app.utils.security import generate_tenant_api_key
+from app.utils.security import generate_tenant_api_key, generate_tenant_signing_secret
 
 logger = structlog.get_logger(__name__)
 router = APIRouter(prefix="/api/auth", tags=["auth"])
@@ -43,6 +43,12 @@ def _build_tenant_summary(tenant: Tenant) -> TenantAuthSummary:
         id=tenant.id,
         company_name=tenant.company_name,
         api_key_prefix=tenant.api_key_prefix,
+        signing_secret_prefix=tenant.signing_secret_prefix,
+        require_signed_customer_tokens=(
+            True
+            if tenant.require_signed_customer_tokens is None
+            else bool(tenant.require_signed_customer_tokens)
+        ),
         allowed_origins=list(tenant.allowed_origins or []),
         stripe_connect_status=tenant.stripe_connect_status,
         billing_status=tenant.billing_status,
@@ -106,12 +112,18 @@ async def create_workspace(
         )
 
     plaintext_key, key_prefix, key_hash = generate_tenant_api_key()
+    plaintext_signing_secret, signing_secret_prefix, signing_secret_encrypted = (
+        generate_tenant_signing_secret()
+    )
     allowed_origins = [body.allowed_origin] if body.allowed_origin else []
 
     tenant = Tenant(
         company_name=body.company_name,
         api_key_hash=key_hash,
         api_key_prefix=key_prefix,
+        signing_secret_encrypted=signing_secret_encrypted,
+        signing_secret_prefix=signing_secret_prefix,
+        require_signed_customer_tokens=True,
         allowed_origins=allowed_origins,
         offer_policy=TenantOfferPolicy().model_dump(mode="json"),
     )
@@ -149,6 +161,7 @@ async def create_workspace(
         founder_id=str(founder.id),
         clerk_user_id=claims.clerk_user_id,
         api_key_prefix=key_prefix,
+        signing_secret_prefix=signing_secret_prefix,
     )
 
     return WorkspaceCreateResponse(
@@ -156,4 +169,5 @@ async def create_workspace(
         founder=_build_founder_summary(founder),
         tenant=_build_tenant_summary(tenant),
         api_key=plaintext_key,
+        signing_secret=plaintext_signing_secret,
     )

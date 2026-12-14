@@ -24,7 +24,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, create_async_engine, async_sess
 from app.config import settings
 from app.models.tenant import Tenant
 from app.schemas.policy import TenantOfferPolicy
-from app.utils.security import hash_api_key
+from app.utils.security import generate_tenant_signing_secret, hash_api_key
 
 TEST_API_KEY = "churn-rescue-dev-key-12345"
 TEST_COMPANY = "Acme Corp (Dev)"
@@ -63,10 +63,17 @@ async def seed() -> None:
             existing.onboarding_url = onboarding_url
             existing.max_trial_extension_days = max_trial_extension_days
             existing.offer_policy = offer_policy
+            existing.require_signed_customer_tokens = False
+            if not existing.signing_secret_encrypted:
+                _, sig_prefix, sig_encrypted = generate_tenant_signing_secret()
+                existing.signing_secret_prefix = sig_prefix
+                existing.signing_secret_encrypted = sig_encrypted
             await db.commit()
             await db.refresh(existing)
             print(f"[seed] Test tenant already exists: {existing.id}")
             print(f"[seed] api_key_prefix: {existing.api_key_prefix}")
+            print(f"[seed] signing_secret_prefix: {existing.signing_secret_prefix}")
+            print(f"[seed] require_signed_customer_tokens: {existing.require_signed_customer_tokens}")
             print(f"[seed] Updated allowed_origins: {existing.allowed_origins}")
             print(f"[seed] lite_price_id: {existing.lite_price_id}")
             print(f"[seed] lite_plan_name: {existing.lite_plan_name}")
@@ -76,10 +83,14 @@ async def seed() -> None:
             print(f"[seed] offer_policy: {existing.offer_policy}")
             print(f"[seed] API key (plaintext): {TEST_API_KEY}")
         else:
+            _, sig_prefix, sig_encrypted = generate_tenant_signing_secret()
             tenant = Tenant(
                 company_name=TEST_COMPANY,
                 api_key_hash=hash_api_key(TEST_API_KEY),
                 api_key_prefix=api_key_prefix,
+                signing_secret_encrypted=sig_encrypted,
+                signing_secret_prefix=sig_prefix,
+                require_signed_customer_tokens=False,
                 allowed_origins=TEST_ORIGINS,
                 stripe_connect=False,
                 lite_price_id=lite_price_id,
@@ -94,6 +105,8 @@ async def seed() -> None:
             await db.refresh(tenant)
             print(f"[seed] Created test tenant: {tenant.id}")
             print(f"[seed] lite_price_id: {tenant.lite_price_id}")
+            print(f"[seed] signing_secret_prefix: {tenant.signing_secret_prefix}")
+            print(f"[seed] require_signed_customer_tokens: {tenant.require_signed_customer_tokens}")
             print(f"[seed] API key (plaintext): {TEST_API_KEY}")
             print(f"[seed] Use this header: X-Api-Key: {TEST_API_KEY}")
 

@@ -31,6 +31,7 @@ from app.schemas.portal import (
     PortalTenantResponse,
     PortalTenantUpdateRequest,
     RecentSessionItem,
+    SigningSecretRotateResponse,
 )
 from app.services.billing import (
     create_platform_billing_portal_session,
@@ -38,7 +39,7 @@ from app.services.billing import (
     ensure_platform_customer,
 )
 from app.utils.clerk_auth import get_current_founder
-from app.utils.security import generate_tenant_api_key
+from app.utils.security import generate_tenant_api_key, generate_tenant_signing_secret
 
 logger = structlog.get_logger(__name__)
 router = APIRouter(prefix="/api/portal", tags=["portal"])
@@ -71,12 +72,22 @@ def _serialize_tenant(tenant: Tenant) -> PortalTenantResponse:
         id=tenant.id,
         company_name=tenant.company_name,
         api_key_prefix=tenant.api_key_prefix,
+        signing_secret_prefix=tenant.signing_secret_prefix,
+        require_signed_customer_tokens=(
+            True
+            if tenant.require_signed_customer_tokens is None
+            else bool(tenant.require_signed_customer_tokens)
+        ),
         allowed_origins=list(tenant.allowed_origins or []),
         lite_price_id=tenant.lite_price_id,
         lite_plan_name=tenant.lite_plan_name,
         lite_plan_price_usd=price_usd,
         onboarding_url=tenant.onboarding_url,
-        max_trial_extension_days=int(tenant.max_trial_extension_days),
+        max_trial_extension_days=(
+            21
+            if tenant.max_trial_extension_days is None
+            else int(tenant.max_trial_extension_days)
+        ),
         offer_policy=_parse_tenant_policy(tenant),
         stripe_account_id=tenant.stripe_account_id,
         stripe_connect_status=tenant.stripe_connect_status,
@@ -122,6 +133,11 @@ async def update_portal_tenant(
         )
     if "onboarding_url" in fields_set:
         tenant.onboarding_url = body.onboarding_url
+    if (
+        "require_signed_customer_tokens" in fields_set
+        and body.require_signed_customer_tokens is not None
+    ):
+        tenant.require_signed_customer_tokens = body.require_signed_customer_tokens
 
     resolved_policy = current_policy
     if "offer_policy" in fields_set and body.offer_policy is not None:
@@ -190,6 +206,34 @@ async def rotate_portal_api_key(
     return ApiKeyRotateResponse(
         api_key=plaintext_key,
         api_key_prefix=key_prefix,
+        rotated_at=now,
+    )
+
+
+@router.post("/signing-secret/rotate", response_model=SigningSecretRotateResponse)
+async def rotate_portal_signing_secret(
+    founder_and_tenant: tuple[FounderUser, Tenant] = Depends(get_current_founder),
+    db: AsyncSession = Depends(get_db),
+) -> SigningSecretRotateResponse:
+    """Rotate the tenant's HMAC customer token signing secret and return plaintext once."""
+    founder, tenant = founder_and_tenant
+    plaintext_secret, secret_prefix, encrypted_secret = generate_tenant_signing_secret()
+    now = datetime.now(tz=timezone.utc)
+
+    tenant.signing_secret_encrypted = encrypted_secret
+    tenant.signing_secret_prefix = secret_prefix
+    tenant.updated_at = now
+    await db.commit()
+
+    logger.info(
+        "portal_signing_secret_rotated",
+        tenant_id=str(tenant.id),
+        founder_id=str(founder.id),
+        signing_secret_prefix=secret_prefix,
+    )
+    return SigningSecretRotateResponse(
+        signing_secret=plaintext_secret,
+        signing_secret_prefix=secret_prefix,
         rotated_at=now,
     )
 

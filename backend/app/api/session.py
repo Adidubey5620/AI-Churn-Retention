@@ -9,6 +9,7 @@ from __future__ import annotations
 from datetime import datetime, timedelta, timezone
 from uuid import UUID
 
+from cryptography.fernet import InvalidToken
 import structlog
 from fastapi import APIRouter, Depends, HTTPException, Request, status
 from sqlalchemy import select
@@ -40,7 +41,11 @@ from app.services.stripe_engine import (
 )
 from app.services.telemetry import build_opening_message, build_telemetry_context
 from app.utils.rate_limit import limiter
-from app.utils.security import get_current_tenant
+from app.utils.security import (
+    decrypt_signing_secret,
+    get_current_tenant,
+    verify_customer_token_signature,
+)
 
 logger = structlog.get_logger(__name__)
 
@@ -133,6 +138,74 @@ async def _get_active_session(
     return session
 
 
+def _enforce_customer_token_signature(
+    tenant: Tenant,
+    stripe_customer_id: str,
+    customer_signature: str | None,
+    signature_expires_at: int | None,
+) -> None:
+    """Enforce per-customer HMAC-SHA256 embed token verification when enabled on tenant."""
+    if tenant.require_signed_customer_tokens is False:
+        return
+
+    if not tenant.signing_secret_encrypted:
+        if settings.ENVIRONMENT.strip().lower() == "development":
+            logger.warning(
+                "signing_secret_missing_dev_bypass",
+                tenant_id=str(tenant.id),
+            )
+            return
+        logger.warning(
+            "signing_secret_missing_blocked",
+            tenant_id=str(tenant.id),
+        )
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Customer token signing secret is not configured for this workspace.",
+        )
+
+    if (
+        customer_signature is None
+        or not customer_signature.strip()
+        or signature_expires_at is None
+    ):
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Signed customer token is required to start a retention session.",
+        )
+
+    try:
+        plaintext_secret = decrypt_signing_secret(tenant.signing_secret_encrypted)
+    except (InvalidToken, ValueError) as exc:
+        logger.error(
+            "signing_secret_decryption_failed",
+            tenant_id=str(tenant.id),
+            error=type(exc).__name__,
+        )
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="Unable to verify customer token signing secret.",
+        ) from exc
+
+    is_valid = verify_customer_token_signature(
+        signing_secret=plaintext_secret,
+        stripe_customer_id=stripe_customer_id,
+        expires_at=signature_expires_at,
+        provided_signature=customer_signature,
+        max_ttl_seconds=settings.CUSTOMER_SIGNATURE_MAX_TTL_SECONDS,
+    )
+    if not is_valid:
+        logger.warning(
+            "customer_token_signature_rejected",
+            tenant_id=str(tenant.id),
+            stripe_customer_id=stripe_customer_id,
+        )
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Invalid or expired customer token signature.",
+        )
+
+
 # ---------------------------------------------------------------------------
 # POST /api/session/start
 # ---------------------------------------------------------------------------
@@ -150,6 +223,13 @@ async def start_session(
         stripe_customer_id=body.stripe_customer_id,
     )
     log.info("session_start_requested")
+
+    _enforce_customer_token_signature(
+        tenant,
+        body.stripe_customer_id,
+        body.customer_signature,
+        body.signature_expires_at,
+    )
 
     # Build telemetry context
     custom_ctx = dict(body.custom_context) if body.custom_context else None

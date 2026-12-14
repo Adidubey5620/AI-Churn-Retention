@@ -20,6 +20,8 @@ class SessionStartRequest(BaseModel):
     last_active_date: date
     monthly_spend_usd: float = Field(..., ge=0, le=100000)
     custom_context: dict[str, str] | None = Field(default=None, max_length=10)
+    customer_signature: str | None = Field(default=None, max_length=256)
+    signature_expires_at: int | None = Field(default=None, gt=0)
 
     @field_validator("last_active_date", mode="before")
     @classmethod

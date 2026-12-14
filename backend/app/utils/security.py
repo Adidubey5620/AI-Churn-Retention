@@ -1,14 +1,20 @@
 from __future__ import annotations
 
 import asyncio
+import base64
+import hashlib
+import hmac
 import secrets
+import time
 
 import bcrypt
+from cryptography.fernet import Fernet
 import structlog
 from fastapi import Depends, Header, HTTPException, status
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.config import settings
 from app.database import get_db
 from app.models.tenant import Tenant
 
@@ -39,6 +45,71 @@ def generate_tenant_api_key() -> tuple[str, str, str]:
     key_prefix = plaintext_key[:16]
     key_hash = hash_api_key(plaintext_key)
     return plaintext_key, key_prefix, key_hash
+
+
+def _get_signing_secret_fernet() -> Fernet:
+    """Return Fernet cipher using SIGNING_SECRET_ENCRYPTION_KEY or SESSION_SECRET fallback."""
+    raw_key = settings.SIGNING_SECRET_ENCRYPTION_KEY.strip()
+    if raw_key:
+        try:
+            return Fernet(raw_key.encode("utf-8"))
+        except (ValueError, TypeError) as exc:
+            raise ValueError("Invalid SIGNING_SECRET_ENCRYPTION_KEY Fernet key") from exc
+    digest = hashlib.sha256(
+        f"churn-rescue-signing-secret:{settings.SESSION_SECRET}".encode("utf-8")
+    ).digest()
+    return Fernet(base64.urlsafe_b64encode(digest))
+
+
+def encrypt_signing_secret(plaintext: str) -> str:
+    """Encrypt a tenant signing secret at rest via Fernet."""
+    return _get_signing_secret_fernet().encrypt(plaintext.encode("utf-8")).decode("utf-8")
+
+
+def decrypt_signing_secret(ciphertext: str) -> str:
+    """Decrypt a tenant signing secret stored in Neon."""
+    return _get_signing_secret_fernet().decrypt(ciphertext.encode("utf-8")).decode("utf-8")
+
+
+def generate_tenant_signing_secret() -> tuple[str, str, str]:
+    """Generate a one-time cr_sig_* signing secret and return (plaintext, prefix, encrypted)."""
+    plaintext_secret = f"cr_sig_{secrets.token_urlsafe(32)}"
+    secret_prefix = plaintext_secret[:16]
+    encrypted_secret = encrypt_signing_secret(plaintext_secret)
+    return plaintext_secret, secret_prefix, encrypted_secret
+
+
+def compute_customer_token_signature(
+    signing_secret: str,
+    stripe_customer_id: str,
+    expires_at: int,
+) -> str:
+    """Compute lowercase HMAC-SHA256 hex digest for '{stripe_customer_id}:{expires_at}'."""
+    message = f"{stripe_customer_id}:{expires_at}".encode("utf-8")
+    return hmac.new(signing_secret.encode("utf-8"), message, hashlib.sha256).hexdigest()
+
+
+def verify_customer_token_signature(
+    *,
+    signing_secret: str,
+    stripe_customer_id: str,
+    expires_at: int,
+    provided_signature: str,
+    now_ts: int | None = None,
+    max_ttl_seconds: int = 3600,
+) -> bool:
+    """Verify expiry window (with 10s clock skew) and constant-time HMAC-SHA256 digest."""
+    current_ts = int(time.time()) if now_ts is None else int(now_ts)
+    if expires_at < current_ts - 10:
+        return False
+    if expires_at > current_ts + max_ttl_seconds + 10:
+        return False
+    expected = compute_customer_token_signature(
+        signing_secret,
+        stripe_customer_id,
+        expires_at,
+    )
+    return hmac.compare_digest(expected, provided_signature.strip().lower())
 
 
 def _is_origin_allowed(origin: str, allowed_origins: list[str]) -> bool:

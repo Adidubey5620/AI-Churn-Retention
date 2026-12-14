@@ -32,6 +32,8 @@ class TenantAuthSummary(BaseModel):
     id: UUID
     company_name: str
     api_key_prefix: str | None = None
+    signing_secret_prefix: str | None = None
+    require_signed_customer_tokens: bool = True
     allowed_origins: list[str]
     stripe_connect_status: str
     billing_status: str
@@ -101,7 +103,7 @@ class WorkspaceCreateRequest(BaseModel):
 
 
 class WorkspaceCreateResponse(BaseModel):
-    """Response for POST /api/auth/workspace including the one-time plaintext API key."""
+    """Response for POST /api/auth/workspace including one-time API key & signing secret."""
 
     model_config = ConfigDict(strict=True, frozen=True)
 
@@ -109,3 +111,4 @@ class WorkspaceCreateResponse(BaseModel):
     founder: FounderSummary
     tenant: TenantAuthSummary
     api_key: str
+    signing_secret: str

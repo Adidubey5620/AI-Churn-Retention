@@ -43,6 +43,15 @@ class Tenant(Base):
     api_key_prefix: Mapped[str | None] = mapped_column(
         String(32), nullable=True, default=None
     )
+    signing_secret_encrypted: Mapped[str | None] = mapped_column(
+        Text, nullable=True, default=None
+    )
+    signing_secret_prefix: Mapped[str | None] = mapped_column(
+        String(32), nullable=True, default=None
+    )
+    require_signed_customer_tokens: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=True, server_default=text("true")
+    )
     allowed_origins: Mapped[list[str]] = mapped_column(
         ARRAY(Text), nullable=False, server_default="{}"
     )

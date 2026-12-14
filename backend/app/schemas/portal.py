@@ -72,6 +72,8 @@ class PortalTenantResponse(BaseModel):
     id: UUID
     company_name: str
     api_key_prefix: str | None = None
+    signing_secret_prefix: str | None = None
+    require_signed_customer_tokens: bool = True
     allowed_origins: list[str]
     lite_price_id: str | None = None
     lite_plan_name: str | None = None
@@ -101,6 +103,7 @@ class PortalTenantUpdateRequest(BaseModel):
     onboarding_url: str | None = Field(default=None, max_length=500)
     max_trial_extension_days: int | None = Field(default=None, ge=7, le=30)
     offer_policy: TenantOfferPolicy | None = None
+    require_signed_customer_tokens: bool | None = None
 
     @field_validator("company_name")
     @classmethod
@@ -172,6 +175,7 @@ class PortalTenantUpdateRequest(BaseModel):
             "allowed_origins",
             "max_trial_extension_days",
             "offer_policy",
+            "require_signed_customer_tokens",
         )
         for field_name in non_nullable:
             if field_name in self.model_fields_set and getattr(self, field_name) is None:
@@ -186,6 +190,16 @@ class ApiKeyRotateResponse(BaseModel):
 
     api_key: str
     api_key_prefix: str
+    rotated_at: datetime
+
+
+class SigningSecretRotateResponse(BaseModel):
+    """One-time HMAC signing secret reveal returned by POST /api/portal/signing-secret/rotate."""
+
+    model_config = ConfigDict(strict=True, frozen=True)
+
+    signing_secret: str
+    signing_secret_prefix: str
     rotated_at: datetime
 
 

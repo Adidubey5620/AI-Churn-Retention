@@ -22,6 +22,8 @@ class Settings(BaseSettings):
     STRIPE_PLATFORM_PRICE_ID: str = ""
     FRONTEND_APP_URL: str = "http://localhost:3000"
     SESSION_SECRET: str
+    SIGNING_SECRET_ENCRYPTION_KEY: str = ""
+    CUSTOMER_SIGNATURE_MAX_TTL_SECONDS: int = 3600
     ENVIRONMENT: str = "development"
     RATE_LIMIT_ENABLED: bool = True
     SESSION_RATE_LIMIT: str = "30/minute"
