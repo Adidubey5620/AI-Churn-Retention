@@ -1,7 +1,15 @@
 "use client";
 
-import { AlertCircle, Check, Copy, KeyRound, ShieldAlert } from "lucide-react";
+import {
+  AlertCircle,
+  Check,
+  Copy,
+  Download,
+  KeyRound,
+  ShieldAlert,
+} from "lucide-react";
 import React, { useCallback, useState } from "react";
+import { downloadWorkspaceCredentialsJson } from "@/lib/credential-download";
 import type {
   AuthMeResponse,
   WorkspaceCreateResponse,
@@ -104,6 +112,7 @@ export function WorkspaceOnboarding({
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [provisionedResult, setProvisionedResult] =
     useState<WorkspaceCreateResponse | null>(null);
+  const [downloadedJson, setDownloadedJson] = useState<boolean>(false);
 
   const handleSubmit = useCallback(
     async (e: React.FormEvent<HTMLFormElement>) => {
@@ -152,6 +161,20 @@ export function WorkspaceOnboarding({
     [allowedOrigin, companyName]
   );
 
+  const handleDownloadJson = useCallback(() => {
+    if (!provisionedResult) {
+      return;
+    }
+    downloadWorkspaceCredentialsJson({
+      company_name: provisionedResult.tenant.company_name,
+      tenant_id: provisionedResult.tenant.id,
+      api_key: provisionedResult.api_key,
+      signing_secret: provisionedResult.signing_secret,
+    });
+    setDownloadedJson(true);
+    window.setTimeout(() => setDownloadedJson(false), 2500);
+  }, [provisionedResult]);
+
   const handleAcknowledgeSecrets = useCallback(() => {
     if (!provisionedResult) {
       return;
@@ -198,13 +221,33 @@ export function WorkspaceOnboarding({
           />
         </div>
 
-        <button
-          type="button"
-          onClick={handleAcknowledgeSecrets}
-          className="inline-flex w-full h-10 items-center justify-center rounded-md bg-zinc-50 px-4 text-xs font-medium text-zinc-950 hover:bg-zinc-200 transition-colors cursor-pointer"
-        >
-          I have saved both secrets securely
-        </button>
+        <div className="space-y-2.5">
+          <button
+            type="button"
+            onClick={handleDownloadJson}
+            className="inline-flex w-full h-10 items-center justify-center gap-2 rounded-md border border-zinc-800 bg-zinc-900 px-4 text-xs font-medium text-zinc-100 hover:bg-zinc-800 transition-colors cursor-pointer"
+          >
+            {downloadedJson ? (
+              <>
+                <Check className="h-3.5 w-3.5 text-emerald-400" />
+                <span>Downloaded JSON</span>
+              </>
+            ) : (
+              <>
+                <Download className="h-3.5 w-3.5" />
+                <span>Download keys (.json)</span>
+              </>
+            )}
+          </button>
+
+          <button
+            type="button"
+            onClick={handleAcknowledgeSecrets}
+            className="inline-flex w-full h-10 items-center justify-center rounded-md bg-zinc-50 px-4 text-xs font-medium text-zinc-950 hover:bg-zinc-200 transition-colors cursor-pointer"
+          >
+            I have saved both secrets securely
+          </button>
+        </div>
       </div>
     );
   }

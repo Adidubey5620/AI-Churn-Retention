@@ -1,6 +1,6 @@
 import React from "react";
-import { DashboardShellClient } from "@/components/Portal/DashboardShellClient";
+import { OverviewDashboard } from "@/components/Portal/OverviewDashboard";
 
 export default function DashboardPage(): React.JSX.Element {
-  return <DashboardShellClient />;
+  return <OverviewDashboard />;
 }
