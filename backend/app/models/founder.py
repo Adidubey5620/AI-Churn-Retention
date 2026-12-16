@@ -53,7 +53,7 @@ class FounderUser(Base):
         server_default=func.now(),
     )
     updated_at: Mapped[datetime] = mapped_column(
-            
+        DateTime(timezone=True),
         nullable=False,
         default=_utc_now,
         server_default=func.now(),

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
+from unittest.mock import patch
 import uuid
 
 from cryptography.hazmat.primitives import serialization
@@ -12,11 +13,13 @@ from fastapi import HTTPException
 import httpx
 import jwt
 import pytest
+from sqlalchemy import DateTime
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.sql.elements import BinaryExpression, BooleanClauseList
 
 from app.config import settings
-from app.database import get_db
+from app.database import Base, get_db
+import app.models as _models  # noqa: F401 - register all ORM models on Base.metadata
 from app.main import app
 from app.models.founder import FounderUser
 from app.models.tenant import Tenant
@@ -433,3 +436,85 @@ async def test_get_current_founder_dependency_403_and_resolved():
     )
     assert resolved_founder.id == founder.id
     assert resolved_tenant.id == tenant.id
+
+
+# ---------------------------------------------------------------------------
+# 9. Hardened PEM Normalization & PyJWT Key/JWKS Error Handling
+# ---------------------------------------------------------------------------
+@pytest.mark.asyncio
+async def test_clerk_auth_handles_malformed_key_single_line_pem_and_jwks_errors(
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+):
+    app.dependency_overrides[get_db] = lambda: _AuthFakeDb()
+    token = _sign_rs256(sub="user_pem_test")
+
+    # 1. Malformed CLERK_JWT_KEY -> 503 (never unhandled 500) without logging key
+    bad_key = "not-a-valid-pem-key-secret-value"
+    monkeypatch.setattr(settings, "CLERK_JWT_KEY", bad_key)
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=app), base_url="http://test"
+    ) as client:
+        r_bad_key = await client.get(
+            "/api/auth/me", headers={"Authorization": f"Bearer {token}"}
+        )
+    assert r_bad_key.status_code == 503
+    captured = capsys.readouterr()
+    assert bad_key not in captured.out
+    assert bad_key not in captured.err
+
+    # 2. Single-line space-separated and quoted PEM normalizes & verifies cleanly -> 200
+    single_line_quoted_pem = f'"{PUBLIC_KEY_PEM.replace(chr(10), " ")}"'
+    monkeypatch.setattr(settings, "CLERK_JWT_KEY", single_line_quoted_pem)
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=app), base_url="http://test"
+    ) as client:
+        r_single_line = await client.get(
+            "/api/auth/me", headers={"Authorization": f"Bearer {token}"}
+        )
+    assert r_single_line.status_code == 200
+    assert r_single_line.json()["clerk_user_id"] == "user_pem_test"
+
+    # 3. JWKS PyJWKClientConnectionError -> 503, PyJWKClientError -> 401
+    monkeypatch.setattr(settings, "CLERK_JWT_KEY", "")
+    monkeypatch.setattr(settings, "CLERK_JWKS_URL", "https://clerk.example.test/.well-known/jwks.json")
+
+    class _ConnErrClient:
+        def get_signing_key_from_jwt(self, _tok: str) -> object:
+            raise jwt.PyJWKClientConnectionError("network timeout")
+
+    class _KeyErrClient:
+        def get_signing_key_from_jwt(self, _tok: str) -> object:
+            raise jwt.PyJWKClientError("kid not found")
+
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=app), base_url="http://test"
+    ) as client:
+        with patch("app.utils.clerk_auth._get_jwk_client", return_value=_ConnErrClient()):
+            r_conn = await client.get(
+                "/api/auth/me", headers={"Authorization": f"Bearer {token}"}
+            )
+            assert r_conn.status_code == 503
+
+        with patch("app.utils.clerk_auth._get_jwk_client", return_value=_KeyErrClient()):
+            r_key = await client.get(
+                "/api/auth/me", headers={"Authorization": f"Bearer {token}"}
+            )
+            assert r_key.status_code == 401
+
+
+def test_all_orm_datetime_columns_are_timezone_aware() -> None:
+    """Guard against naive TIMESTAMP WITHOUT TIME ZONE columns that break asyncpg."""
+    datetime_cols: list[str] = []
+    naive_cols: list[str] = []
+
+    for table_name, table in Base.metadata.tables.items():
+        for col in table.columns:
+            if isinstance(col.type, DateTime):
+                qualified = f"{table_name}.{col.name}"
+                datetime_cols.append(qualified)
+                if col.type.timezone is not True:
+                    naive_cols.append(qualified)
+
+    assert len(datetime_cols) >= 1
+    assert naive_cols == [], f"Naive DateTime columns found: {naive_cols}"

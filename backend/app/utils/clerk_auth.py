@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 from functools import lru_cache
+import re
+import textwrap
 from typing import Any
 
 import jwt
@@ -36,8 +38,38 @@ def _get_jwk_client(jwks_url: str) -> jwt.PyJWKClient:
     return jwt.PyJWKClient(jwks_url, cache_keys=True, lifespan=3600)
 
 
-def _normalize_pem_key(raw_key: str) -> str:
-    return raw_key.strip().replace("\\n", "\n")
+_PEM_ENVELOPE_PATTERN = re.compile(
+    r"^(-----BEGIN [A-Z0-9 ]+-----)\s*(.*?)\s*(-----END [A-Z0-9 ]+-----)$",
+    re.DOTALL,
+)
+
+
+def _normalize_pem_public_key(raw: str) -> str:
+    """Normalize .env PEM public keys (quotes, escaped newlines, single-line spaces)."""
+    cleaned = raw.strip()
+    if len(cleaned) >= 2 and (
+        (cleaned.startswith('"') and cleaned.endswith('"'))
+        or (cleaned.startswith("'") and cleaned.endswith("'"))
+    ):
+        cleaned = cleaned[1:-1].strip()
+
+    cleaned = (
+        cleaned.replace("\\r\\n", "\n")
+        .replace("\\n", "\n")
+        .replace("\r\n", "\n")
+        .strip()
+    )
+    if not cleaned:
+        return ""
+
+    match = _PEM_ENVELOPE_PATTERN.match(cleaned)
+    if match:
+        header, body, footer = match.group(1), match.group(2), match.group(3)
+        compact_body = re.sub(r"\s+", "", body)
+        if compact_body:
+            wrapped_lines = textwrap.wrap(compact_body, 64)
+            return "\n".join([header, *wrapped_lines, footer])
+    return cleaned
 
 
 def _extract_optional_str(payload: dict[str, Any], key: str) -> str | None:
@@ -50,7 +82,7 @@ def _extract_optional_str(payload: dict[str, Any], key: str) -> str | None:
 
 def verify_clerk_token(token: str) -> ClerkClaims:
     """Verify a Clerk session JWT using RS256 and return normalized ClerkClaims."""
-    pem_key = _normalize_pem_key(settings.CLERK_JWT_KEY)
+    pem_key = _normalize_pem_public_key(settings.CLERK_JWT_KEY)
     jwks_url = settings.CLERK_JWKS_URL.strip()
 
     signing_key: Any
@@ -59,11 +91,17 @@ def verify_clerk_token(token: str) -> ClerkClaims:
     elif jwks_url:
         try:
             signing_key = _get_jwk_client(jwks_url).get_signing_key_from_jwt(token).key
-        except Exception as exc:
-            logger.warning("clerk_jwks_key_lookup_failed", error=str(exc))
+        except jwt.PyJWKClientConnectionError as exc:
+            logger.error("clerk_jwks_unreachable", error_type=type(exc).__name__)
+            raise HTTPException(
+                status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                detail="Unable to reach Clerk JWKS endpoint.",
+            ) from exc
+        except jwt.PyJWKClientError as exc:
+            logger.warning("clerk_jwks_key_lookup_failed", error_type=type(exc).__name__)
             raise HTTPException(
                 status_code=status.HTTP_401_UNAUTHORIZED,
-                detail="Invalid or expired authentication token",
+                detail="Invalid authentication token.",
             ) from exc
     else:
         logger.error("clerk_auth_not_configured")
@@ -87,6 +125,12 @@ def verify_clerk_token(token: str) -> ClerkClaims:
 
     try:
         payload = jwt.decode(token, signing_key, **decode_kwargs)
+    except jwt.InvalidKeyError as exc:
+        logger.error("clerk_public_key_invalid", error_type=type(exc).__name__)
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="Clerk authentication public key is misconfigured.",
+        ) from exc
     except jwt.InvalidTokenError as exc:
         logger.warning("clerk_jwt_verification_failed", error=str(exc))
         raise HTTPException(
