@@ -100,6 +100,18 @@ class Tenant(Base):
         default=dict,
         server_default=text("'{}'"),
     )
+    last_install_error_code: Mapped[str | None] = mapped_column(
+        String(64), nullable=True, default=None
+    )
+    last_install_error_message: Mapped[str | None] = mapped_column(
+        String(500), nullable=True, default=None
+    )
+    last_install_error_origin: Mapped[str | None] = mapped_column(
+        String(255), nullable=True, default=None
+    )
+    last_install_error_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True, default=None
+    )
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, server_default=func.now()
     )

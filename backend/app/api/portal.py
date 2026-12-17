@@ -2,10 +2,10 @@
 
 from __future__ import annotations
 
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 
-from fastapi import APIRouter, Depends, HTTPException, Query, status
+from fastapi import APIRouter, Body, Depends, HTTPException, Query, status
 from sqlalchemy import case, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 import stripe
@@ -17,6 +17,7 @@ from app.models.commission import CommissionLedger, SavedAttribution
 from app.models.founder import FounderUser
 from app.models.session import ChurnSession
 from app.models.tenant import Tenant
+from app.schemas.intent import ChurnIntent, ChurnReason
 from app.schemas.policy import TenantOfferPolicy, TrialExtensionPolicy
 from app.schemas.portal import (
     ApiKeyRotateResponse,
@@ -24,12 +25,19 @@ from app.schemas.portal import (
     BillingCheckoutResponse,
     BillingPortalResponse,
     CommissionLedgerItem,
+    InstallDiagnosticError,
     LedgerSummary,
     OnboardingChecklist,
+    PortalInstallStatusResponse,
     PortalLedgerResponse,
     PortalOverviewResponse,
+    PortalPreviewChatRequest,
+    PortalPreviewChatResponse,
+    PortalPreviewStartRequest,
+    PortalPreviewStartResponse,
     PortalTenantResponse,
     PortalTenantUpdateRequest,
+    PreviewCustomerContext,
     RecentSessionItem,
     SigningSecretRotateResponse,
 )
@@ -38,6 +46,13 @@ from app.services.billing import (
     create_platform_checkout_session,
     ensure_platform_customer,
 )
+from app.services.gemini import (
+    GeminiFallbackError,
+    _parse_classification,
+    call_gemini,
+    route_policy_offers,
+)
+from app.services.telemetry import build_opening_message, build_telemetry_context
 from app.utils.clerk_auth import get_current_founder
 from app.utils.security import generate_tenant_api_key, generate_tenant_signing_secret
 
@@ -498,4 +513,306 @@ async def get_portal_ledger(
         summary=summary,
         attributions=attributions,
         entries=entries,
+    )
+
+
+_PREVIEW_SANDBOX_NOTICE = (
+    "Sandbox preview — no Stripe mutations, production sessions, or install "
+    "verification events were recorded."
+)
+
+
+def _resolve_preview_customer(
+    body: PortalPreviewStartRequest | PortalPreviewChatRequest,
+) -> PreviewCustomerContext:
+    return PreviewCustomerContext(
+        tier=body.tier or "Pro Plan",
+        monthly_spend_usd=(
+            float(body.monthly_spend_usd)
+            if body.monthly_spend_usd is not None
+            else 99.0
+        ),
+        days_inactive=body.days_inactive if body.days_inactive is not None else 2,
+        subscription_status=body.subscription_status or "active",
+    )
+
+
+def _summarize_active_policy(
+    tenant: Tenant,
+    policy: TenantOfferPolicy,
+) -> list[str]:
+    effective = policy.effective_allowed_intents(
+        has_lite_price=bool(tenant.lite_price_id)
+    )
+    summary: list[str] = []
+    if ChurnIntent.OFFER_PAUSE in effective:
+        summary.append(f"Pause enabled (up to {policy.pause.max_months} mo)")
+    else:
+        summary.append("Pause disabled")
+
+    if ChurnIntent.OFFER_DISCOUNT in effective:
+        summary.append(
+            f"Discount enabled (up to {policy.discount.max_percent}% for "
+            f"{policy.discount.max_months} mo; blocked if >14d inactive)"
+        )
+    else:
+        summary.append("Discount disabled")
+
+    if ChurnIntent.OFFER_DOWNSELL in effective:
+        plan_label = tenant.lite_plan_name or "Lite Plan"
+        summary.append(f"Lite downsell enabled ({plan_label})")
+    else:
+        summary.append("Lite downsell disabled")
+
+    if ChurnIntent.OFFER_TRIAL_EXTENSION in effective:
+        summary.append(
+            f"Trial extension enabled ({policy.trial_extension.min_days}-"
+            f"{policy.trial_extension.max_days} days)"
+        )
+    else:
+        summary.append("Trial extension disabled")
+
+    summary.append(
+        "Alternative offer enabled"
+        if policy.allow_alternative_offer
+        else "Single primary offer only"
+    )
+    return summary
+
+
+def _infer_preview_churn_reason(
+    message: str,
+    *,
+    days_inactive: int,
+    user_turns: int,
+) -> ChurnReason:
+    lower = message.lower()
+    if any(k in lower for k in ("price", "expensive", "cost", "budget", "afford")):
+        return ChurnReason.PRICE_OBJECTION
+    if any(k in lower for k in ("pause", "break", "vacation", "seasonal", "busy", "unused")):
+        return ChurnReason.TEMPORARY_BREAK
+    if any(k in lower for k in ("lite", "downgrade", "downsell", "seats", "usage", "smaller")):
+        return ChurnReason.LOW_USAGE
+    if any(k in lower for k in ("setup", "trial", "onboard", "stuck", "integrat", "help")):
+        return ChurnReason.SETUP_BLOCKER
+    if any(k in lower for k in ("cancel", "competitor", "switch", "leaving", "stop")):
+        return ChurnReason.HARD_CANCEL
+    if user_turns < 2:
+        return ChurnReason.AMBIGUOUS
+    return (
+        ChurnReason.TEMPORARY_BREAK
+        if days_inactive > 14
+        else ChurnReason.HARD_CANCEL
+    )
+
+
+def _build_preview_fallback(
+    *,
+    message: str,
+    customer: PreviewCustomerContext,
+    tenant: Tenant,
+    policy: TenantOfferPolicy,
+    user_turns: int,
+) -> tuple[str, ChurnReason | None, dict[str, Any] | None]:
+    reason = _infer_preview_churn_reason(
+        message,
+        days_inactive=customer.days_inactive,
+        user_turns=user_turns,
+    )
+    if reason == ChurnReason.AMBIGUOUS and user_turns < 2:
+        return (
+            "I want to make sure we share the right option—is the main issue "
+            "pricing, taking a temporary break, or getting set up?",
+            reason,
+            None,
+        )
+
+    raw_fallback: dict[str, Any] = {
+        "ai_message": "Thank you for sharing that—here is the best option for your account.",
+        "ready_to_classify": True,
+        "churn_reason": reason.value,
+        "classification": {
+            "intent": ChurnIntent.PROCESS_CANCEL.value,
+            "confidence": 0.9,
+            "churn_reason_summary": message[:500],
+            "suggested_action": {"type": "cancel"},
+            "alternative_offer": None,
+        },
+    }
+    routed = route_policy_offers(
+        raw_fallback,
+        days_inactive=customer.days_inactive,
+        tenant=tenant,
+        policy=policy,
+        force_classify=True,
+        exchange_count=user_turns,
+    )
+    routed_classification = (
+        routed.get("classification")
+        if isinstance(routed.get("classification"), dict)
+        else None
+    )
+    return (
+        str(routed.get("ai_message") or ""),
+        ChurnReason(str(routed.get("churn_reason") or reason.value)),
+        routed_classification,
+    )
+
+
+@router.get("/install-status", response_model=PortalInstallStatusResponse)
+async def get_portal_install_status(
+    founder_and_tenant: tuple[FounderUser, Tenant] = Depends(get_current_founder),
+    db: AsyncSession = Depends(get_db),
+) -> PortalInstallStatusResponse:
+    """Return live embed verification count and most recent install diagnostic error."""
+    _, tenant = founder_and_tenant
+
+    stats_stmt = select(
+        func.count(ChurnSession.id),
+        func.max(ChurnSession.created_at),
+    ).where(ChurnSession.tenant_id == tenant.id)
+    row = (await db.execute(stats_stmt)).one()
+    total_sessions = int(row[0] or 0)
+    last_session_at = row[1]
+
+    last_error: InstallDiagnosticError | None = None
+    if (
+        tenant.last_install_error_code
+        and tenant.last_install_error_message
+        and tenant.last_install_error_at is not None
+    ):
+        last_error = InstallDiagnosticError(
+            code=tenant.last_install_error_code,
+            message=tenant.last_install_error_message,
+            origin=tenant.last_install_error_origin,
+            occurred_at=tenant.last_install_error_at,
+        )
+
+    return PortalInstallStatusResponse(
+        verified=total_sessions > 0,
+        total_sessions=total_sessions,
+        last_session_at=last_session_at,
+        allowed_origins=list(tenant.allowed_origins or []),
+        require_signed_customer_tokens=(
+            True
+            if tenant.require_signed_customer_tokens is None
+            else bool(tenant.require_signed_customer_tokens)
+        ),
+        last_error=last_error,
+    )
+
+
+@router.post("/preview/start", response_model=PortalPreviewStartResponse)
+async def start_portal_preview(
+    body: PortalPreviewStartRequest = Body(
+        default_factory=PortalPreviewStartRequest
+    ),
+    founder_and_tenant: tuple[FounderUser, Tenant] = Depends(get_current_founder),
+) -> PortalPreviewStartResponse:
+    """Generate a policy-grounded Turn-1 sandbox opening without DB or Stripe writes."""
+    _, tenant = founder_and_tenant
+    customer = _resolve_preview_customer(body)
+    policy = TenantOfferPolicy.from_tenant(tenant)
+    effective = policy.effective_allowed_intents(
+        has_lite_price=bool(tenant.lite_price_id)
+    )
+
+    last_active_date = datetime.now(tz=timezone.utc).date() - timedelta(
+        days=customer.days_inactive
+    )
+    _ = build_telemetry_context(
+        stripe_customer_id="cus_preview00000000",
+        subscription_tier=customer.tier,
+        monthly_spend_usd=customer.monthly_spend_usd,
+        last_active_date=last_active_date,
+        subscription_status=customer.subscription_status,
+        tenant=tenant,
+    )
+
+    opening_message = build_opening_message(
+        subscription_tier=customer.tier,
+        subscription_status=customer.subscription_status,
+        days_inactive=customer.days_inactive,
+        custom_context=None,
+        allowed_intents=effective,
+    )
+
+    return PortalPreviewStartResponse(
+        company_name=tenant.company_name,
+        opening_message=opening_message,
+        active_policy_summary=_summarize_active_policy(tenant, policy),
+        simulated_customer=customer,
+    )
+
+
+@router.post("/preview/chat", response_model=PortalPreviewChatResponse)
+async def chat_portal_preview(
+    body: PortalPreviewChatRequest,
+    founder_and_tenant: tuple[FounderUser, Tenant] = Depends(get_current_founder),
+) -> PortalPreviewChatResponse:
+    """Run one stateless sandbox turn through Gemini + deterministic TenantOfferPolicy routing."""
+    _, tenant = founder_and_tenant
+    customer = _resolve_preview_customer(body)
+    policy = TenantOfferPolicy.from_tenant(tenant)
+    last_active_date = datetime.now(tz=timezone.utc).date() - timedelta(
+        days=customer.days_inactive
+    )
+    telemetry = build_telemetry_context(
+        stripe_customer_id="cus_preview00000000",
+        subscription_tier=customer.tier,
+        monthly_spend_usd=customer.monthly_spend_usd,
+        last_active_date=last_active_date,
+        subscription_status=customer.subscription_status,
+        tenant=tenant,
+    )
+
+    history = [
+        {"role": turn.role, "content": turn.content} for turn in body.history
+    ] + [{"role": "user", "content": body.message}]
+    user_turns = sum(1 for item in history if item["role"] == "user")
+    force_classify = user_turns >= 5
+
+    detected_reason: str | None = None
+    offer = None
+
+    try:
+        reply, ready, classification, raw = await call_gemini(
+            telemetry=telemetry,
+            conversation_history=history,
+            force_classify=force_classify,
+            tenant=tenant,
+            exchange_count=user_turns,
+            max_exchanges=5,
+        )
+        raw_reason = raw.get("churn_reason") if isinstance(raw, dict) else None
+        detected_reason = str(raw_reason) if raw_reason is not None else None
+        if ready:
+            offer = classification
+    except (GeminiFallbackError, Exception) as exc:
+        logger.warning(
+            "portal_preview_gemini_fallback",
+            tenant_id=str(tenant.id),
+            error_type=type(exc).__name__,
+        )
+        reply, fb_reason, fb_classification = _build_preview_fallback(
+            message=body.message,
+            customer=customer,
+            tenant=tenant,
+            policy=policy,
+            user_turns=user_turns,
+        )
+        detected_reason = fb_reason.value if fb_reason is not None else None
+        if fb_classification is not None:
+            offer = _parse_classification(fb_classification)
+
+    can_accept_simulated = (
+        offer is not None and offer.intent != ChurnIntent.PROCESS_CANCEL
+    )
+
+    return PortalPreviewChatResponse(
+        reply=reply,
+        detected_reason=detected_reason,
+        offer=offer,
+        can_accept_simulated=can_accept_simulated,
+        sandbox_notice=_PREVIEW_SANDBOX_NOTICE,
     )

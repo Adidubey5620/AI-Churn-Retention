@@ -5,7 +5,7 @@ from __future__ import annotations
 from datetime import datetime
 import math
 import re
-from typing import Annotated, Any
+from typing import Annotated, Any, Literal
 from urllib.parse import urlsplit
 from uuid import UUID
 
@@ -19,6 +19,7 @@ from pydantic import (
 )
 
 from app.schemas.policy import TenantOfferPolicy
+from app.schemas.session import IntentClassification
 
 _STRIPE_PRICE_ID_PATTERN = re.compile(r"^price_[a-zA-Z0-9]+$")
 
@@ -317,3 +318,142 @@ class PortalLedgerResponse(BaseModel):
     summary: LedgerSummary
     attributions: list[AttributionItem]
     entries: list[CommissionLedgerItem]
+
+
+def _coerce_non_bool_float(value: Any) -> float | None:
+    """Accept JSON int or float for spend while rejecting bool/str under strict mode."""
+    if value is None:
+        return None
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        raise ValueError("monthly_spend_usd must be a number")
+    num = float(value)
+    if not math.isfinite(num):
+        raise ValueError("monthly_spend_usd must be finite")
+    return num
+
+
+class InstallDiagnosticError(BaseModel):
+    """Most recent install diagnostic failure recorded for a tenant."""
+
+    model_config = ConfigDict(strict=True, frozen=True)
+
+    code: str
+    message: str
+    origin: str | None = None
+    occurred_at: datetime
+
+
+class PortalInstallStatusResponse(BaseModel):
+    """Live installation verification and diagnostic status returned to /dashboard/install."""
+
+    model_config = ConfigDict(strict=True, frozen=True)
+
+    verified: bool
+    total_sessions: int
+    last_session_at: datetime | None = None
+    allowed_origins: list[str]
+    require_signed_customer_tokens: bool
+    last_error: InstallDiagnosticError | None = None
+
+
+class PreviewCustomerContext(BaseModel):
+    """Simulated subscriber telemetry echoed by sandbox preview endpoints."""
+
+    model_config = ConfigDict(strict=True, frozen=True)
+
+    tier: str = Field(default="Pro Plan", min_length=1, max_length=100)
+    monthly_spend_usd: float = Field(default=99.0, ge=0, le=100000)
+    days_inactive: int = Field(default=2, ge=0, le=3650)
+    subscription_status: Literal["active", "trialing"] = "active"
+
+
+class PortalPreviewStartRequest(BaseModel):
+    """Optional simulated customer overrides for POST /api/portal/preview/start."""
+
+    model_config = ConfigDict(strict=True, frozen=True)
+
+    tier: str | None = Field(default=None, max_length=100)
+    monthly_spend_usd: Annotated[
+        float | None, BeforeValidator(_coerce_non_bool_float)
+    ] = Field(default=None, ge=0, le=100000)
+    days_inactive: int | None = Field(default=None, ge=0, le=3650)
+    subscription_status: Literal["active", "trialing"] | None = None
+
+    @field_validator("tier")
+    @classmethod
+    def _clean_tier(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        cleaned = value.strip()
+        return cleaned or None
+
+
+class PortalPreviewStartResponse(BaseModel):
+    """Deterministic opening message and effective policy summary for sandbox preview."""
+
+    model_config = ConfigDict(strict=True, frozen=True)
+
+    company_name: str
+    opening_message: str
+    active_policy_summary: list[str]
+    simulated_customer: PreviewCustomerContext
+
+
+class PreviewHistoryTurn(BaseModel):
+    """Single message turn inside POST /api/portal/preview/chat."""
+
+    model_config = ConfigDict(strict=True, frozen=True)
+
+    role: Literal["user", "assistant"]
+    content: str = Field(..., min_length=1, max_length=2000)
+
+    @field_validator("content")
+    @classmethod
+    def _require_non_blank_content(cls, value: str) -> str:
+        cleaned = value.strip()
+        if not cleaned:
+            raise ValueError("history content cannot be blank")
+        return cleaned
+
+
+class PortalPreviewChatRequest(BaseModel):
+    """Stateless sandbox preview turn request (capped at 20 history turns)."""
+
+    model_config = ConfigDict(strict=True, frozen=True)
+
+    message: str = Field(..., min_length=1, max_length=2000)
+    history: list[PreviewHistoryTurn] = Field(default_factory=list, max_length=20)
+    tier: str | None = Field(default=None, max_length=100)
+    monthly_spend_usd: Annotated[
+        float | None, BeforeValidator(_coerce_non_bool_float)
+    ] = Field(default=None, ge=0, le=100000)
+    days_inactive: int | None = Field(default=None, ge=0, le=3650)
+    subscription_status: Literal["active", "trialing"] | None = None
+
+    @field_validator("message")
+    @classmethod
+    def _require_non_blank_message(cls, value: str) -> str:
+        cleaned = value.strip()
+        if not cleaned:
+            raise ValueError("message cannot be blank")
+        return cleaned
+
+    @field_validator("tier")
+    @classmethod
+    def _clean_tier(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        cleaned = value.strip()
+        return cleaned or None
+
+
+class PortalPreviewChatResponse(BaseModel):
+    """Policy-grounded sandbox AI reply (zero Stripe calls, zero DB writes)."""
+
+    model_config = ConfigDict(strict=True, frozen=True)
+
+    reply: str
+    detected_reason: str | None = None
+    offer: IntentClassification | None = None
+    can_accept_simulated: bool
+    sandbox_notice: str

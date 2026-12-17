@@ -42,9 +42,11 @@ from app.services.stripe_engine import (
 from app.services.telemetry import build_opening_message, build_telemetry_context
 from app.utils.rate_limit import limiter
 from app.utils.security import (
+    clear_install_error,
     decrypt_signing_secret,
+    diagnose_customer_token_signature,
     get_current_tenant,
-    verify_customer_token_signature,
+    record_install_error,
 )
 
 logger = structlog.get_logger(__name__)
@@ -138,11 +140,14 @@ async def _get_active_session(
     return session
 
 
-def _enforce_customer_token_signature(
+async def _enforce_customer_token_signature(
     tenant: Tenant,
     stripe_customer_id: str,
     customer_signature: str | None,
     signature_expires_at: int | None,
+    *,
+    db: AsyncSession,
+    origin: str | None = None,
 ) -> None:
     """Enforce per-customer HMAC-SHA256 embed token verification when enabled on tenant."""
     if tenant.require_signed_customer_tokens is False:
@@ -169,9 +174,17 @@ def _enforce_customer_token_signature(
         or not customer_signature.strip()
         or signature_expires_at is None
     ):
+        detail_msg = "Signed customer token is required to start a retention session."
+        await record_install_error(
+            db=db,
+            tenant=tenant,
+            code="MISSING_CUSTOMER_SIGNATURE",
+            message=detail_msg,
+            origin=origin,
+        )
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="Signed customer token is required to start a retention session.",
+            detail=detail_msg,
         )
 
     try:
@@ -187,18 +200,31 @@ def _enforce_customer_token_signature(
             detail="Unable to verify customer token signing secret.",
         ) from exc
 
-    is_valid = verify_customer_token_signature(
+    failure_code = diagnose_customer_token_signature(
         signing_secret=plaintext_secret,
         stripe_customer_id=stripe_customer_id,
         expires_at=signature_expires_at,
         provided_signature=customer_signature,
         max_ttl_seconds=settings.CUSTOMER_SIGNATURE_MAX_TTL_SECONDS,
     )
-    if not is_valid:
+    if failure_code is not None:
+        diag_message = (
+            "Customer token signature has expired."
+            if failure_code == "SIGNATURE_EXPIRED"
+            else "Invalid customer token signature."
+        )
+        await record_install_error(
+            db=db,
+            tenant=tenant,
+            code=failure_code,
+            message=diag_message,
+            origin=origin,
+        )
         logger.warning(
             "customer_token_signature_rejected",
             tenant_id=str(tenant.id),
             stripe_customer_id=stripe_customer_id,
+            reason=failure_code,
         )
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
@@ -224,11 +250,13 @@ async def start_session(
     )
     log.info("session_start_requested")
 
-    _enforce_customer_token_signature(
+    await _enforce_customer_token_signature(
         tenant,
         body.stripe_customer_id,
         body.customer_signature,
         body.signature_expires_at,
+        db=db,
+        origin=request.headers.get("origin"),
     )
 
     # Build telemetry context
@@ -282,6 +310,7 @@ async def start_session(
         gemini_raw=None,
     )
     db.add(opening_msg)
+    clear_install_error(tenant)
     await db.commit()
     await db.refresh(session)
 

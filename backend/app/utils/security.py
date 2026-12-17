@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import base64
+from datetime import datetime, timezone
 import hashlib
 import hmac
 import secrets
@@ -89,6 +90,29 @@ def compute_customer_token_signature(
     return hmac.new(signing_secret.encode("utf-8"), message, hashlib.sha256).hexdigest()
 
 
+def diagnose_customer_token_signature(
+    *,
+    signing_secret: str,
+    stripe_customer_id: str,
+    expires_at: int,
+    provided_signature: str,
+    now_ts: int | None = None,
+    max_ttl_seconds: int = 3600,
+) -> str | None:
+    """Return None when valid, else 'SIGNATURE_EXPIRED' or 'INVALID_CUSTOMER_SIGNATURE'."""
+    current_ts = int(time.time()) if now_ts is None else int(now_ts)
+    if expires_at < current_ts - 10 or expires_at > current_ts + max_ttl_seconds + 10:
+        return "SIGNATURE_EXPIRED"
+    expected = compute_customer_token_signature(
+        signing_secret,
+        stripe_customer_id,
+        expires_at,
+    )
+    if not hmac.compare_digest(expected, provided_signature.strip().lower()):
+        return "INVALID_CUSTOMER_SIGNATURE"
+    return None
+
+
 def verify_customer_token_signature(
     *,
     signing_secret: str,
@@ -99,17 +123,62 @@ def verify_customer_token_signature(
     max_ttl_seconds: int = 3600,
 ) -> bool:
     """Verify expiry window (with 10s clock skew) and constant-time HMAC-SHA256 digest."""
-    current_ts = int(time.time()) if now_ts is None else int(now_ts)
-    if expires_at < current_ts - 10:
-        return False
-    if expires_at > current_ts + max_ttl_seconds + 10:
-        return False
-    expected = compute_customer_token_signature(
-        signing_secret,
-        stripe_customer_id,
-        expires_at,
+    return (
+        diagnose_customer_token_signature(
+            signing_secret=signing_secret,
+            stripe_customer_id=stripe_customer_id,
+            expires_at=expires_at,
+            provided_signature=provided_signature,
+            now_ts=now_ts,
+            max_ttl_seconds=max_ttl_seconds,
+        )
+        is None
     )
-    return hmac.compare_digest(expected, provided_signature.strip().lower())
+
+
+def _truncate_text(value: str | None, max_len: int) -> str | None:
+    if value is None:
+        return None
+    cleaned = value.strip()
+    if not cleaned:
+        return None
+    return cleaned[:max_len]
+
+
+async def record_install_error(
+    *,
+    db: AsyncSession | None,
+    tenant: Tenant | None,
+    code: str,
+    message: str,
+    origin: str | None = None,
+) -> None:
+    """Persist truncated install diagnostic error on Tenant before raising 401/403."""
+    if db is None or tenant is None:
+        return
+    tenant.last_install_error_code = code[:64]
+    tenant.last_install_error_message = message[:500]
+    tenant.last_install_error_origin = _truncate_text(origin, 255)
+    tenant.last_install_error_at = datetime.now(tz=timezone.utc)
+    try:
+        await db.commit()
+    except Exception as exc:
+        rollback = getattr(db, "rollback", None)
+        if callable(rollback):
+            await rollback()
+        logger.warning(
+            "install_diagnostic_record_failed",
+            tenant_id=str(getattr(tenant, "id", "")),
+            error_type=type(exc).__name__,
+        )
+
+
+def clear_install_error(tenant: Tenant) -> None:
+    """Clear install diagnostic fields on Tenant inside the active transaction."""
+    tenant.last_install_error_code = None
+    tenant.last_install_error_message = None
+    tenant.last_install_error_origin = None
+    tenant.last_install_error_at = None
 
 
 def _is_origin_allowed(origin: str, allowed_origins: list[str]) -> bool:
@@ -154,6 +223,14 @@ async def get_current_tenant(
     tenant = await _find_matching_tenant(x_api_key, db)
     if tenant is not None:
         if origin is not None and not _is_origin_allowed(origin, tenant.allowed_origins or []):
+            detail_msg = f"Origin '{origin}' is not allowed for this API key"
+            await record_install_error(
+                db=db,
+                tenant=tenant,
+                code="ORIGIN_NOT_ALLOWED",
+                message=detail_msg,
+                origin=origin,
+            )
             logger.warning(
                 "tenant_origin_forbidden",
                 tenant_id=str(tenant.id),
@@ -161,7 +238,7 @@ async def get_current_tenant(
             )
             raise HTTPException(
                 status_code=status.HTTP_403_FORBIDDEN,
-                detail=f"Origin '{origin}' is not allowed for this API key",
+                detail=detail_msg,
             )
         logger.info("tenant_authenticated", tenant_id=str(tenant.id))
         return tenant
