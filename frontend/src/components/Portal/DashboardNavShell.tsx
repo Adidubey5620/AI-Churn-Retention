@@ -206,7 +206,7 @@ function SidebarContent({
         <Link
           href="/dashboard/billing"
           {...(onNavigate ? { onClick: onNavigate } : {})}
-          className="block rounded-xl border border-white/[0.08] bg-[#090F22]/80 p-3 space-y-2 shadow-[inset_0_1px_0_rgba(255,255,255,0.05)] hover:border-[#3B66FF]/40 hover:bg-[#0D1530]/80 transition-colors"
+          className="block rounded-xl border border-white/[0.08] bg-[#090F22]/80 p-3 space-y-2 shadow-[inset_0_1px_0_rgba(255,255,255,0.05)] transition-all duration-150 hover:border-[#3B66FF]/50 hover:bg-[#0D1530]/90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#3B66FF]/70 cursor-pointer"
         >
           <div className="flex items-center justify-between text-[11px]">
             <span className="text-[#8B95B0]">Stripe Connect</span>
@@ -472,11 +472,12 @@ export function DashboardNavShell({
               </div>
 
               <div className="flex items-center gap-2.5 shrink-0">
-                <span
-                  className={`hidden md:inline-flex items-center gap-1.5 rounded-full border px-3 py-1 font-mono text-[11px] ${
+                <Link
+                  href="/dashboard/billing"
+                  className={`hidden md:inline-flex items-center gap-1.5 rounded-full border px-3 py-1 font-mono text-[11px] transition-all duration-150 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#3B66FF]/70 ${
                     isConnected
-                      ? "border-emerald-500/30 bg-emerald-500/10 text-emerald-300"
-                      : "border-amber-500/30 bg-amber-500/10 text-amber-300"
+                      ? "border-emerald-500/30 bg-emerald-500/10 text-emerald-300 hover:border-emerald-400/60 hover:bg-emerald-500/20"
+                      : "border-amber-500/30 bg-amber-500/10 text-amber-300 hover:border-amber-400/50 hover:bg-amber-500/20"
                   }`}
                 >
                   <span
@@ -485,12 +486,13 @@ export function DashboardNavShell({
                     }`}
                   />
                   Connect: {isConnected ? "Connected" : "Action needed"}
-                </span>
-                <span
-                  className={`hidden md:inline-flex items-center gap-1.5 rounded-full border px-3 py-1 font-mono text-[11px] ${
+                </Link>
+                <Link
+                  href="/dashboard/billing"
+                  className={`hidden md:inline-flex items-center gap-1.5 rounded-full border px-3 py-1 font-mono text-[11px] transition-all duration-150 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#3B66FF]/70 ${
                     isBillingActive
-                      ? "border-[#4C78FF]/35 bg-[#1B348A]/40 text-[#9BB8FF]"
-                      : "border-white/[0.10] bg-white/[0.04] text-[#8B95B0]"
+                      ? "border-[#4C78FF]/35 bg-[#1B348A]/40 text-[#9BB8FF] hover:border-[#3B66FF]/60 hover:bg-[#1B348A]/60"
+                      : "border-white/[0.10] bg-white/[0.04] text-[#8B95B0] hover:border-[#3B66FF]/50 hover:bg-white/[0.08] hover:text-slate-100"
                   }`}
                 >
                   <span
@@ -499,7 +501,7 @@ export function DashboardNavShell({
                     }`}
                   />
                   Billing: {isBillingActive ? "Active" : "Inactive"}
-                </span>
+                </Link>
                 <UserButton appearance={CLERK_DARK_APPEARANCE} />
               </div>
             </div>
