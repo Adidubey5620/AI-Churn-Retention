@@ -71,12 +71,19 @@ def _get_session_expiry() -> datetime:
 
 
 def resolve_tenant_stripe_account(tenant: Tenant) -> str | None:
-    """Return connected stripe_account_id or fail closed outside local development."""
+    """Return connected stripe_account_id or fail closed outside development/sandbox."""
     if tenant.stripe_connect_status == "CONNECTED" and tenant.stripe_account_id:
         return tenant.stripe_account_id
 
-    if (
+    allow_unconnected_sandbox = (
         settings.ENVIRONMENT.strip().lower() == "development"
+        or (
+            settings.ALLOW_STRIPE_SANDBOX_IN_PRODUCTION
+            and settings.STRIPE_SECRET_KEY.strip().startswith("sk_test_")
+        )
+    )
+    if (
+        allow_unconnected_sandbox
         and tenant.stripe_account_id is None
         and tenant.stripe_connect_status != "DISCONNECTED"
     ):
