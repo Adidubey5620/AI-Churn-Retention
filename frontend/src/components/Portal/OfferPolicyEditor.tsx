@@ -103,22 +103,22 @@ function EditorSkeleton(): React.JSX.Element {
         {[0, 1, 2].map((idx) => (
           <div
             key={idx}
-            className="rounded-2xl border border-zinc-800/80 bg-zinc-900/50 p-6 space-y-4"
+            className="rounded-xl border border-white/[0.08] bg-[#080C1B]/85 p-6 space-y-4 shadow-[inset_0_1px_0_rgba(255,255,255,0.06)]"
           >
-            <div className="h-4 w-44 rounded bg-zinc-800 animate-pulse" />
-            <div className="h-3 w-72 rounded bg-zinc-900 animate-pulse" />
+            <div className="h-4 w-44 rounded bg-white/[0.08] animate-pulse" />
+            <div className="h-3 w-72 rounded bg-white/[0.05] animate-pulse" />
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-2">
-              <div className="h-20 rounded-xl bg-zinc-950/60 animate-pulse" />
-              <div className="h-20 rounded-xl bg-zinc-950/60 animate-pulse" />
+              <div className="h-20 rounded-xl bg-[#050814]/80 animate-pulse" />
+              <div className="h-20 rounded-xl bg-[#050814]/80 animate-pulse" />
             </div>
           </div>
         ))}
       </div>
       <div className="lg:col-span-4">
-        <div className="rounded-2xl border border-zinc-800/80 bg-zinc-900/50 p-6 space-y-4">
-          <div className="h-4 w-40 rounded bg-zinc-800 animate-pulse" />
-          <div className="h-28 rounded-xl bg-zinc-950/60 animate-pulse" />
-          <div className="h-20 rounded-xl bg-zinc-950/60 animate-pulse" />
+        <div className="rounded-xl border border-white/[0.08] bg-[#080C1B]/85 p-6 space-y-4 shadow-[inset_0_1px_0_rgba(255,255,255,0.06)]">
+          <div className="h-4 w-40 rounded bg-white/[0.08] animate-pulse" />
+          <div className="h-28 rounded-xl bg-[#050814]/80 animate-pulse" />
+          <div className="h-20 rounded-xl bg-[#050814]/80 animate-pulse" />
         </div>
       </div>
     </div>
@@ -322,18 +322,18 @@ export function OfferPolicyEditor(): React.JSX.Element {
 
   if (loadError || !form || !savedForm) {
     return (
-      <div className="rounded-2xl border border-red-900/50 bg-red-950/20 p-6 space-y-4 max-w-lg">
+      <div className="rounded-xl border border-red-500/30 bg-red-950/25 p-6 space-y-4 max-w-lg">
         <div className="flex items-center gap-2 text-xs font-medium text-red-300">
           <AlertCircle className="h-4 w-4 text-red-400 shrink-0" />
           <span>Unable to load offer policy settings</span>
         </div>
-        <p className="text-xs text-zinc-400 leading-relaxed">
+        <p className="text-xs text-[#8B95B0] leading-relaxed">
           {loadError ?? "Tenant configuration unavailable."}
         </p>
         <button
           type="button"
           onClick={handleRetryLoad}
-          className="inline-flex items-center gap-1.5 h-9 rounded-md bg-zinc-50 px-3.5 text-xs font-medium text-zinc-950 hover:bg-zinc-200 transition-colors cursor-pointer"
+          className="inline-flex items-center gap-1.5 h-9 rounded-lg bg-white px-3.5 text-xs font-medium text-[#03040A] hover:bg-slate-100 transition-colors cursor-pointer"
         >
           <RefreshCw className="h-3.5 w-3.5" />
           <span>Retry</span>
@@ -371,10 +371,10 @@ export function OfferPolicyEditor(): React.JSX.Element {
       noValidate
     >
       {/* Top Status & Save Bar */}
-      <div className="rounded-2xl border border-zinc-800/80 bg-zinc-900/50 px-5 py-4 flex flex-wrap items-center justify-between gap-4">
+      <div className="rounded-xl border border-white/[0.08] bg-[#080C1B]/85 px-5 py-4 flex flex-wrap items-center justify-between gap-4 shadow-[inset_0_1px_0_rgba(255,255,255,0.06)]">
         <div className="space-y-1">
           <div className="flex items-center gap-2.5">
-            <h2 className="text-sm font-semibold text-zinc-100">
+            <h2 className="text-sm font-medium tracking-[-0.01em] text-[#F8FAFC]">
               AI Retention Policy &amp; Guardrails
             </h2>
             {isDirty ? (
@@ -382,12 +382,12 @@ export function OfferPolicyEditor(): React.JSX.Element {
                 Unsaved changes
               </span>
             ) : (
-              <span className="inline-flex items-center rounded-full border border-zinc-800 bg-[#09090b] px-2.5 py-0.5 font-mono text-[10px] text-zinc-400">
+              <span className="inline-flex items-center rounded-full border border-[#4C78FF]/35 bg-[#1B348A]/40 px-2.5 py-0.5 font-mono text-[10px] text-[#9BB8FF]">
                 Synced with server
               </span>
             )}
           </div>
-          <p className="text-xs text-zinc-400">
+          <p className="text-xs text-[#8B95B0]">
             Bounds are enforced deterministically on every session turn before
             any Stripe action runs.
           </p>
@@ -399,7 +399,7 @@ export function OfferPolicyEditor(): React.JSX.Element {
               type="button"
               onClick={handleDiscard}
               disabled={isSaving}
-              className="inline-flex items-center gap-1.5 h-9 rounded-md border border-zinc-800 bg-zinc-900 px-3.5 text-xs font-medium text-zinc-200 hover:bg-zinc-800 disabled:opacity-50 transition-colors cursor-pointer"
+              className="inline-flex items-center gap-1.5 h-9 rounded-lg border border-white/10 bg-white/[0.04] px-3.5 text-xs font-medium text-slate-200 hover:bg-white/[0.08] disabled:opacity-50 transition-colors cursor-pointer"
             >
               <RotateCcw className="h-3.5 w-3.5" />
               <span>Discard</span>
@@ -408,7 +408,7 @@ export function OfferPolicyEditor(): React.JSX.Element {
           <button
             type="submit"
             disabled={!isDirty || isSaving}
-            className="inline-flex items-center gap-1.5 h-9 rounded-md bg-zinc-50 px-4 text-xs font-medium text-zinc-950 hover:bg-zinc-200 disabled:opacity-40 disabled:cursor-not-allowed transition-colors cursor-pointer"
+            className="inline-flex items-center gap-1.5 h-9 rounded-lg bg-white px-4 text-xs font-medium text-[#03040A] hover:bg-slate-100 disabled:opacity-40 disabled:cursor-not-allowed transition-colors cursor-pointer"
           >
             {isSaving ? "Saving..." : "Save Policy"}
           </button>
@@ -427,7 +427,7 @@ export function OfferPolicyEditor(): React.JSX.Element {
       )}
 
       {saveError && (
-        <div className="rounded-xl border border-red-900/60 bg-red-950/30 px-4 py-3 flex items-start gap-2.5 text-xs text-red-200">
+        <div className="rounded-xl border border-red-500/30 bg-red-950/30 px-4 py-3 flex items-start gap-2.5 text-xs text-red-200">
           <AlertCircle className="h-4 w-4 text-red-400 shrink-0 mt-0.5" />
           <span>{saveError}</span>
         </div>
@@ -437,12 +437,12 @@ export function OfferPolicyEditor(): React.JSX.Element {
         {/* Left Configuration Cards */}
         <div className="lg:col-span-8 space-y-6">
           {/* Card 1: Allowed Offers & Alternative Offer Toggle */}
-          <section className="rounded-2xl border border-zinc-800/80 bg-zinc-900/50 p-5 sm:p-6 space-y-5">
+          <section className="rounded-xl border border-white/[0.08] bg-[#080C1B]/85 p-5 sm:p-6 space-y-5 shadow-[inset_0_1px_0_rgba(255,255,255,0.06)]">
             <div className="space-y-1">
-              <h3 className="text-sm font-semibold text-zinc-100">
+              <h3 className="text-sm font-medium text-[#F8FAFC]">
                 1. Enabled Retention Offers
               </h3>
-              <p className="text-xs text-zinc-400">
+              <p className="text-xs text-[#8B95B0]">
                 Choose which billing saves Gemini is permitted to present.
                 Standard cancellation always remains available as fallback.
               </p>
@@ -462,32 +462,32 @@ export function OfferPolicyEditor(): React.JSX.Element {
                     onClick={() => handleToggleIntent(intent)}
                     className={`text-left rounded-xl border p-4 transition-colors cursor-pointer ${
                       enabled
-                        ? "border-zinc-700 bg-zinc-950/90"
-                        : "border-zinc-800/80 bg-zinc-950/40 opacity-70 hover:opacity-100"
+                        ? "border-[#3B66FF]/45 bg-[#090F22]/90 hover:bg-[#0D1530]/90"
+                        : "border-white/[0.06] bg-[#050814]/70 opacity-70 hover:opacity-100 hover:border-white/[0.12]"
                     }`}
                   >
                     <div className="flex items-start justify-between gap-3">
                       <div className="flex items-center gap-2 min-w-0">
                         <Icon
                           className={`h-4 w-4 shrink-0 ${
-                            enabled ? "text-emerald-400" : "text-zinc-500"
+                            enabled ? "text-[#7EA6FF]" : "text-[#8B95B0]"
                           }`}
                         />
-                        <span className="text-xs font-semibold text-zinc-100 truncate">
+                        <span className="text-xs font-medium text-[#F8FAFC] truncate">
                           {meta.label}
                         </span>
                       </div>
                       <span
                         className={`inline-flex h-5 w-5 items-center justify-center rounded-md border shrink-0 ${
                           enabled
-                            ? "border-emerald-500/40 bg-emerald-500/15 text-emerald-300"
-                            : "border-zinc-800 bg-zinc-900 text-zinc-600"
+                            ? "border-[#4C78FF]/50 bg-[#1B348A]/60 text-[#9BB8FF]"
+                            : "border-white/[0.10] bg-[#050814] text-transparent"
                         }`}
                       >
                         {enabled && <Check className="h-3 w-3" />}
                       </span>
                     </div>
-                    <p className="text-[11px] text-zinc-400 leading-relaxed mt-2">
+                    <p className="text-[11px] text-[#8B95B0] leading-relaxed mt-2">
                       {meta.description}
                     </p>
                   </button>
@@ -499,7 +499,7 @@ export function OfferPolicyEditor(): React.JSX.Element {
               pauseDisabledByZero ||
               discountDisabledByZero ||
               trialDisabledByZero) && (
-              <div className="rounded-xl border border-amber-500/25 bg-amber-500/5 px-3.5 py-2.5 space-y-1 text-[11px] text-amber-200/90">
+              <div className="rounded-xl border border-amber-500/30 bg-amber-500/10 px-3.5 py-2.5 space-y-1 text-[11px] text-amber-200/90">
                 {downsellEnabledWithoutPrice && (
                   <p>
                     • Lite Plan Downgrade is toggled on, but requires a valid{" "}
@@ -532,13 +532,13 @@ export function OfferPolicyEditor(): React.JSX.Element {
               </div>
             )}
 
-            <div className="pt-2 border-t border-zinc-800/80 flex items-center justify-between gap-4">
+            <div className="pt-3 border-t border-white/[0.07] flex items-center justify-between gap-4">
               <div className="space-y-0.5">
-                <div className="flex items-center gap-2 text-xs font-medium text-zinc-200">
-                  <Layers className="h-3.5 w-3.5 text-zinc-400" />
+                <div className="flex items-center gap-2 text-xs font-medium text-[#F8FAFC]">
+                  <Layers className="h-3.5 w-3.5 text-[#7EA6FF]" />
                   <span>Allow Bounded Alternative Offer</span>
                 </div>
-                <p className="text-[11px] text-zinc-400">
+                <p className="text-[11px] text-[#8B95B0]">
                   Present at most 1 secondary offer alongside the primary offer
                   (never shown on hard cancel).
                 </p>
@@ -556,15 +556,15 @@ export function OfferPolicyEditor(): React.JSX.Element {
                 }
                 className={`relative inline-flex h-6 w-11 shrink-0 items-center rounded-full border transition-colors cursor-pointer ${
                   form.allow_alternative_offer
-                    ? "border-emerald-500/40 bg-emerald-500/20"
-                    : "border-zinc-700 bg-zinc-900"
+                    ? "border-[#5A7BFF]/60 bg-[#2548FF]"
+                    : "border-white/15 bg-[#050814]"
                 }`}
               >
                 <span
                   className={`inline-block h-4 w-4 rounded-full transition-transform ${
                     form.allow_alternative_offer
-                      ? "translate-x-5.5 bg-emerald-300"
-                      : "translate-x-1 bg-zinc-500"
+                      ? "translate-x-5.5 bg-white"
+                      : "translate-x-1 bg-[#8B95B0]"
                   }`}
                 />
               </button>
@@ -572,12 +572,12 @@ export function OfferPolicyEditor(): React.JSX.Element {
           </section>
 
           {/* Card 2: Pause & Discount Ceilings */}
-          <section className="rounded-2xl border border-zinc-800/80 bg-zinc-900/50 p-5 sm:p-6 space-y-6">
+          <section className="rounded-xl border border-white/[0.08] bg-[#080C1B]/85 p-5 sm:p-6 space-y-6 shadow-[inset_0_1px_0_rgba(255,255,255,0.06)]">
             <div className="space-y-1">
-              <h3 className="text-sm font-semibold text-zinc-100">
+              <h3 className="text-sm font-medium text-[#F8FAFC]">
                 2. Concession Caps (Pause &amp; Discount)
               </h3>
-              <p className="text-xs text-zinc-400">
+              <p className="text-xs text-[#8B95B0]">
                 Set hard upper ceilings enforced by the Python policy router.
                 Gemini can never exceed these bounds.
               </p>
@@ -588,11 +588,11 @@ export function OfferPolicyEditor(): React.JSX.Element {
               <div className="flex items-center justify-between gap-2">
                 <label
                   htmlFor="pause_max_months"
-                  className="text-xs font-medium text-zinc-200"
+                  className="text-xs font-medium text-slate-200"
                 >
                   Pause Max Duration (Months)
                 </label>
-                <span className="rounded-md border border-zinc-800 bg-[#09090b] px-2.5 py-0.5 font-mono text-xs text-zinc-100 tabular-nums">
+                <span className="rounded-md border border-white/[0.08] bg-[#050814] px-2.5 py-0.5 font-mono text-xs text-[#F8FAFC] tabular-nums">
                   {form.pause_max_months === 0
                     ? "0 mo (Disabled)"
                     : `${form.pause_max_months} mo`}
@@ -611,9 +611,9 @@ export function OfferPolicyEditor(): React.JSX.Element {
                     pause_max_months: clampInt(e.target.value, 0, 3),
                   }))
                 }
-                className="w-full accent-zinc-100 cursor-pointer"
+                className="w-full accent-[#3B66FF] cursor-pointer"
               />
-              <div className="flex justify-between font-mono text-[10px] text-zinc-500 tabular-nums">
+              <div className="flex justify-between font-mono text-[10px] text-[#8B95B0] tabular-nums">
                 <span>0 (Off)</span>
                 <span>1 mo</span>
                 <span>2 mo</span>
@@ -625,15 +625,15 @@ export function OfferPolicyEditor(): React.JSX.Element {
             </div>
 
             {/* Discount Max Percent */}
-            <div className="pt-4 border-t border-zinc-800/80 space-y-3">
+            <div className="pt-4 border-t border-white/[0.07] space-y-3">
               <div className="flex items-center justify-between gap-2">
                 <label
                   htmlFor="discount_max_percent"
-                  className="text-xs font-medium text-zinc-200"
+                  className="text-xs font-medium text-slate-200"
                 >
                   Discount Max Percentage
                 </label>
-                <span className="rounded-md border border-zinc-800 bg-[#09090b] px-2.5 py-0.5 font-mono text-xs text-zinc-100 tabular-nums">
+                <span className="rounded-md border border-white/[0.08] bg-[#050814] px-2.5 py-0.5 font-mono text-xs text-[#F8FAFC] tabular-nums">
                   {form.discount_max_percent === 0
                     ? "0% (Disabled)"
                     : `${form.discount_max_percent}% off`}
@@ -653,10 +653,10 @@ export function OfferPolicyEditor(): React.JSX.Element {
                           discount_max_percent: preset,
                         }))
                       }
-                      className={`rounded-md border px-2.5 py-1 font-mono text-[11px] tabular-nums transition-colors cursor-pointer ${
+                      className={`rounded-lg border px-2.5 py-1 font-mono text-[11px] tabular-nums transition-colors cursor-pointer ${
                         selected
-                          ? "border-zinc-50 bg-zinc-50 text-zinc-950 font-medium"
-                          : "border-zinc-800 bg-zinc-950/70 text-zinc-300 hover:border-zinc-700"
+                          ? "border-[#5A7BFF]/50 bg-[#2548FF] text-white font-medium"
+                          : "border-white/10 bg-white/[0.04] text-slate-200 hover:bg-white/[0.08]"
                       }`}
                     >
                       {preset === 0 ? "0% (Off)" : `${preset}%`}
@@ -664,7 +664,7 @@ export function OfferPolicyEditor(): React.JSX.Element {
                   );
                 })}
                 <div className="ml-auto flex items-center gap-1.5">
-                  <span className="text-[11px] text-zinc-400">Custom:</span>
+                  <span className="text-[11px] text-[#8B95B0]">Custom:</span>
                   <input
                     id="discount_max_percent"
                     type="number"
@@ -678,11 +678,11 @@ export function OfferPolicyEditor(): React.JSX.Element {
                         discount_max_percent: clampInt(e.target.value, 0, 50),
                       }))
                     }
-                    className="w-20 h-8 rounded-md border border-zinc-800 bg-[#09090b] px-2.5 font-mono text-xs text-zinc-100 tabular-nums focus:outline-none focus:border-zinc-600"
+                    className="w-20 h-8 rounded-lg border border-white/[0.10] bg-[#050814] px-2.5 font-mono text-xs text-slate-100 tabular-nums focus:outline-none focus:border-[#3B66FF] focus:ring-1 focus:ring-[#3B66FF]/40"
                   />
                 </div>
               </div>
-              <p className="text-[11px] text-zinc-500">
+              <p className="text-[11px] text-[#8B95B0]">
                 Allowed values: <span className="font-mono">0%</span> (disabled)
                 or <span className="font-mono">5%–50%</span>. Accounts inactive
                 for more than 14 days never receive discounts.
@@ -693,15 +693,15 @@ export function OfferPolicyEditor(): React.JSX.Element {
             </div>
 
             {/* Discount Max Months */}
-            <div className="pt-4 border-t border-zinc-800/80 space-y-2.5">
+            <div className="pt-4 border-t border-white/[0.07] space-y-2.5">
               <div className="flex items-center justify-between gap-2">
                 <label
                   htmlFor="discount_max_months"
-                  className="text-xs font-medium text-zinc-200"
+                  className="text-xs font-medium text-slate-200"
                 >
                   Discount Max Duration (Months)
                 </label>
-                <span className="rounded-md border border-zinc-800 bg-[#09090b] px-2.5 py-0.5 font-mono text-xs text-zinc-100 tabular-nums">
+                <span className="rounded-md border border-white/[0.08] bg-[#050814] px-2.5 py-0.5 font-mono text-xs text-[#F8FAFC] tabular-nums">
                   {form.discount_max_months === 0
                     ? "0 mo (Disabled)"
                     : `${form.discount_max_months} mo`}
@@ -720,9 +720,9 @@ export function OfferPolicyEditor(): React.JSX.Element {
                     discount_max_months: clampInt(e.target.value, 0, 6),
                   }))
                 }
-                className="w-full accent-zinc-100 cursor-pointer"
+                className="w-full accent-[#3B66FF] cursor-pointer"
               />
-              <div className="flex justify-between font-mono text-[10px] text-zinc-500 tabular-nums">
+              <div className="flex justify-between font-mono text-[10px] text-[#8B95B0] tabular-nums">
                 <span>0 (Off)</span>
                 <span>1 mo</span>
                 <span>2 mo</span>
@@ -738,12 +738,12 @@ export function OfferPolicyEditor(): React.JSX.Element {
           </section>
 
           {/* Card 3: Lite Plan Downsell Configuration */}
-          <section className="rounded-2xl border border-zinc-800/80 bg-zinc-900/50 p-5 sm:p-6 space-y-5">
+          <section className="rounded-xl border border-white/[0.08] bg-[#080C1B]/85 p-5 sm:p-6 space-y-5 shadow-[inset_0_1px_0_rgba(255,255,255,0.06)]">
             <div className="space-y-1">
-              <h3 className="text-sm font-semibold text-zinc-100">
+              <h3 className="text-sm font-medium text-[#F8FAFC]">
                 3. Lite Plan Downsell Target
               </h3>
-              <p className="text-xs text-zinc-400">
+              <p className="text-xs text-[#8B95B0]">
                 Authoritative pricing and Stripe Price ID stored on your
                 tenant record. Gemini output never overrides these values.
               </p>
@@ -753,7 +753,7 @@ export function OfferPolicyEditor(): React.JSX.Element {
               <div className="space-y-1.5 sm:col-span-2">
                 <label
                   htmlFor="lite_price_id"
-                  className="block text-xs font-medium text-zinc-300"
+                  className="block text-xs font-medium text-slate-200"
                 >
                   Stripe Lite Price ID
                 </label>
@@ -769,7 +769,7 @@ export function OfferPolicyEditor(): React.JSX.Element {
                     }))
                   }
                   placeholder="price_1Qx... (leave blank to disable downsell)"
-                  className="w-full h-10 rounded-lg border border-zinc-800 bg-[#09090b] px-3 font-mono text-xs text-zinc-100 placeholder:text-zinc-600 focus:outline-none focus:border-zinc-600"
+                  className="w-full h-10 rounded-lg border border-white/[0.10] bg-[#050814] px-3 font-mono text-xs text-slate-100 placeholder:text-[#8B95B0]/60 focus:outline-none focus:border-[#3B66FF] focus:ring-1 focus:ring-[#3B66FF]/40"
                 />
                 <FieldErrorText message={fieldErrors["lite_price_id"]} />
               </div>
@@ -777,7 +777,7 @@ export function OfferPolicyEditor(): React.JSX.Element {
               <div className="space-y-1.5">
                 <label
                   htmlFor="lite_plan_name"
-                  className="block text-xs font-medium text-zinc-300"
+                  className="block text-xs font-medium text-slate-200"
                 >
                   Lite Plan Display Name
                 </label>
@@ -793,7 +793,7 @@ export function OfferPolicyEditor(): React.JSX.Element {
                     }))
                   }
                   placeholder="Starter Lite"
-                  className="w-full h-10 rounded-lg border border-zinc-800 bg-[#09090b] px-3 text-xs text-zinc-100 placeholder:text-zinc-600 focus:outline-none focus:border-zinc-600"
+                  className="w-full h-10 rounded-lg border border-white/[0.10] bg-[#050814] px-3 text-xs text-slate-100 placeholder:text-[#8B95B0]/60 focus:outline-none focus:border-[#3B66FF] focus:ring-1 focus:ring-[#3B66FF]/40"
                 />
                 <FieldErrorText message={fieldErrors["lite_plan_name"]} />
               </div>
@@ -801,7 +801,7 @@ export function OfferPolicyEditor(): React.JSX.Element {
               <div className="space-y-1.5">
                 <label
                   htmlFor="lite_plan_price_usd"
-                  className="block text-xs font-medium text-zinc-300"
+                  className="block text-xs font-medium text-slate-200"
                 >
                   Monthly Price (USD)
                 </label>
@@ -819,7 +819,7 @@ export function OfferPolicyEditor(): React.JSX.Element {
                     }))
                   }
                   placeholder="19.00"
-                  className="w-full h-10 rounded-lg border border-zinc-800 bg-[#09090b] px-3 font-mono text-xs text-zinc-100 tabular-nums placeholder:text-zinc-600 focus:outline-none focus:border-zinc-600"
+                  className="w-full h-10 rounded-lg border border-white/[0.10] bg-[#050814] px-3 font-mono text-xs text-slate-100 tabular-nums placeholder:text-[#8B95B0]/60 focus:outline-none focus:border-[#3B66FF] focus:ring-1 focus:ring-[#3B66FF]/40"
                 />
                 <FieldErrorText message={fieldErrors["lite_plan_price_usd"]} />
               </div>
@@ -827,12 +827,12 @@ export function OfferPolicyEditor(): React.JSX.Element {
           </section>
 
           {/* Card 4: Trial Extension & Onboarding Help URL */}
-          <section className="rounded-2xl border border-zinc-800/80 bg-zinc-900/50 p-5 sm:p-6 space-y-5">
+          <section className="rounded-xl border border-white/[0.08] bg-[#080C1B]/85 p-5 sm:p-6 space-y-5 shadow-[inset_0_1px_0_rgba(255,255,255,0.06)]">
             <div className="space-y-1">
-              <h3 className="text-sm font-semibold text-zinc-100">
+              <h3 className="text-sm font-medium text-[#F8FAFC]">
                 4. Trial Extension &amp; Setup Onboarding URL
               </h3>
-              <p className="text-xs text-zinc-400">
+              <p className="text-xs text-[#8B95B0]">
                 Bounds for extending active trials when a subscriber hits a
                 setup blocker during evaluation.
               </p>
@@ -842,7 +842,7 @@ export function OfferPolicyEditor(): React.JSX.Element {
               <div className="space-y-1.5">
                 <label
                   htmlFor="trial_min_days"
-                  className="block text-xs font-medium text-zinc-300"
+                  className="block text-xs font-medium text-slate-200"
                 >
                   Minimum Extension (Days)
                 </label>
@@ -859,9 +859,9 @@ export function OfferPolicyEditor(): React.JSX.Element {
                       trial_min_days: clampInt(e.target.value, 7, 30),
                     }))
                   }
-                  className="w-full h-10 rounded-lg border border-zinc-800 bg-[#09090b] px-3 font-mono text-xs text-zinc-100 tabular-nums focus:outline-none focus:border-zinc-600"
+                  className="w-full h-10 rounded-lg border border-white/[0.10] bg-[#050814] px-3 font-mono text-xs text-slate-100 tabular-nums focus:outline-none focus:border-[#3B66FF] focus:ring-1 focus:ring-[#3B66FF]/40"
                 />
-                <p className="text-[11px] text-zinc-500">
+                <p className="text-[11px] text-[#8B95B0]">
                   Minimum allowed by backend: <span className="font-mono">7</span>{" "}
                   days (max <span className="font-mono">30</span>).
                 </p>
@@ -873,7 +873,7 @@ export function OfferPolicyEditor(): React.JSX.Element {
               <div className="space-y-1.5">
                 <label
                   htmlFor="trial_max_days"
-                  className="block text-xs font-medium text-zinc-300"
+                  className="block text-xs font-medium text-slate-200"
                 >
                   Maximum Extension (Days)
                 </label>
@@ -890,9 +890,9 @@ export function OfferPolicyEditor(): React.JSX.Element {
                       trial_max_days: clampInt(e.target.value, 0, 30),
                     }))
                   }
-                  className="w-full h-10 rounded-lg border border-zinc-800 bg-[#09090b] px-3 font-mono text-xs text-zinc-100 tabular-nums focus:outline-none focus:border-zinc-600"
+                  className="w-full h-10 rounded-lg border border-white/[0.10] bg-[#050814] px-3 font-mono text-xs text-slate-100 tabular-nums focus:outline-none focus:border-[#3B66FF] focus:ring-1 focus:ring-[#3B66FF]/40"
                 />
-                <p className="text-[11px] text-zinc-500">
+                <p className="text-[11px] text-[#8B95B0]">
                   Use <span className="font-mono">0</span> to disable, or{" "}
                   <span className="font-mono">{form.trial_min_days}–30</span>{" "}
                   days.
@@ -908,7 +908,7 @@ export function OfferPolicyEditor(): React.JSX.Element {
               <div className="space-y-1.5 sm:col-span-2">
                 <label
                   htmlFor="onboarding_url"
-                  className="block text-xs font-medium text-zinc-300"
+                  className="block text-xs font-medium text-slate-200"
                 >
                   Setup Guide / Calendar Booking URL
                 </label>
@@ -924,9 +924,9 @@ export function OfferPolicyEditor(): React.JSX.Element {
                     }))
                   }
                   placeholder="https://cal.com/your-team/onboarding"
-                  className="w-full h-10 rounded-lg border border-zinc-800 bg-[#09090b] px-3 font-mono text-xs text-zinc-100 placeholder:text-zinc-600 focus:outline-none focus:border-zinc-600"
+                  className="w-full h-10 rounded-lg border border-white/[0.10] bg-[#050814] px-3 font-mono text-xs text-slate-100 placeholder:text-[#8B95B0]/60 focus:outline-none focus:border-[#3B66FF] focus:ring-1 focus:ring-[#3B66FF]/40"
                 />
-                <p className="text-[11px] text-zinc-500">
+                <p className="text-[11px] text-[#8B95B0]">
                   Optional <span className="font-mono">https://</span> link
                   attached to trial extension offer cards.
                 </p>
@@ -938,54 +938,54 @@ export function OfferPolicyEditor(): React.JSX.Element {
 
         {/* Right Column: Live AI Guardrail Preview */}
         <aside className="lg:col-span-4 lg:sticky lg:top-20 space-y-4">
-          <div className="rounded-2xl border border-zinc-800/80 bg-[#0d0d10] p-5 space-y-5">
+          <div className="rounded-xl border border-white/[0.08] bg-[#080C1B]/90 p-5 space-y-5 shadow-[inset_0_1px_0_rgba(255,255,255,0.06)]">
             <div className="flex items-start justify-between gap-3">
               <div className="space-y-1">
-                <div className="inline-flex items-center gap-1.5 font-mono text-[11px] text-zinc-300">
-                  <Sparkles className="h-3.5 w-3.5 text-emerald-400" />
+                <div className="inline-flex items-center gap-1.5 font-mono text-[11px] text-[#9BB8FF]">
+                  <Sparkles className="h-3.5 w-3.5 text-[#7EA6FF]" />
                   <span>Live AI Guardrail Preview</span>
                 </div>
-                <p className="text-[11px] text-zinc-400">
+                <p className="text-[11px] text-[#8B95B0]">
                   Effective runtime bounds for incoming cancel sessions.
                 </p>
               </div>
-              <span className="rounded-md border border-zinc-800 bg-zinc-950 px-2 py-0.5 font-mono text-[11px] text-zinc-200 tabular-nums shrink-0">
+              <span className="rounded-md border border-[#4C78FF]/35 bg-[#1B348A]/40 px-2 py-0.5 font-mono text-[11px] text-[#9BB8FF] tabular-nums shrink-0">
                 {effectiveIntents.length}/4 Active
               </span>
             </div>
 
             <div className="space-y-3 text-xs">
-              <div className="rounded-xl border border-zinc-800/80 bg-zinc-950/70 p-3.5 space-y-1">
-                <div className="text-[11px] text-zinc-400">Max AI Discount</div>
-                <div className="font-semibold text-zinc-100 tabular-nums">
+              <div className="rounded-xl border border-white/[0.08] bg-[#050814]/80 p-3.5 space-y-1">
+                <div className="text-[11px] text-[#8B95B0]">Max AI Discount</div>
+                <div className="font-medium text-[#F8FAFC] tabular-nums">
                   {effectiveIntents.includes("OFFER_DISCOUNT")
                     ? `Up to ${form.discount_max_percent}% off · ${form.discount_max_months} mo`
                     : "Disabled"}
                 </div>
-                <div className="text-[11px] text-zinc-500">
+                <div className="text-[11px] text-[#8B95B0]">
                   Never offered when inactive &gt; 14 days
                 </div>
               </div>
 
-              <div className="rounded-xl border border-zinc-800/80 bg-zinc-950/70 p-3.5 space-y-1">
-                <div className="text-[11px] text-zinc-400">
+              <div className="rounded-xl border border-white/[0.08] bg-[#050814]/80 p-3.5 space-y-1">
+                <div className="text-[11px] text-[#8B95B0]">
                   Pause Eligibility
                 </div>
-                <div className="font-semibold text-zinc-100 tabular-nums">
+                <div className="font-medium text-[#F8FAFC] tabular-nums">
                   {effectiveIntents.includes("OFFER_PAUSE")
                     ? `Up to ${form.pause_max_months} month${form.pause_max_months === 1 ? "" : "s"}`
                     : "Disabled"}
                 </div>
-                <div className="text-[11px] text-zinc-500">
+                <div className="text-[11px] text-[#8B95B0]">
                   Uses Stripe pause_collection (void invoices)
                 </div>
               </div>
 
-              <div className="rounded-xl border border-zinc-800/80 bg-zinc-950/70 p-3.5 space-y-1">
-                <div className="text-[11px] text-zinc-400">
+              <div className="rounded-xl border border-white/[0.08] bg-[#050814]/80 p-3.5 space-y-1">
+                <div className="text-[11px] text-[#8B95B0]">
                   Downsell Plan Target
                 </div>
-                <div className="font-semibold text-zinc-100">
+                <div className="font-medium text-[#F8FAFC]">
                   {effectiveIntents.includes("OFFER_DOWNSELL")
                     ? `${trimmedLiteName || "Lite Plan"}${
                         parsedLitePriceNumber !== null &&
@@ -995,39 +995,39 @@ export function OfferPolicyEditor(): React.JSX.Element {
                       }`
                     : "Disabled"}
                 </div>
-                <div className="font-mono text-[10px] text-zinc-500 truncate">
+                <div className="font-mono text-[10px] text-[#8B95B0] truncate">
                   {trimmedLitePriceId || "No lite_price_id configured"}
                 </div>
               </div>
 
-              <div className="rounded-xl border border-zinc-800/80 bg-zinc-950/70 p-3.5 space-y-1">
-                <div className="text-[11px] text-zinc-400">
+              <div className="rounded-xl border border-white/[0.08] bg-[#050814]/80 p-3.5 space-y-1">
+                <div className="text-[11px] text-[#8B95B0]">
                   Trial Extension Window
                 </div>
-                <div className="font-semibold text-zinc-100 tabular-nums">
+                <div className="font-medium text-[#F8FAFC] tabular-nums">
                   {effectiveIntents.includes("OFFER_TRIAL_EXTENSION")
                     ? `${form.trial_min_days}–${form.trial_max_days} days`
                     : "Disabled"}
                 </div>
                 {trimmedOnboardingUrl ? (
-                  <div className="inline-flex items-center gap-1 text-[11px] text-zinc-400 max-w-full truncate">
+                  <div className="inline-flex items-center gap-1 text-[11px] text-[#9BB8FF] max-w-full truncate">
                     <ExternalLink className="h-3 w-3 shrink-0" />
                     <span className="truncate font-mono">
                       {trimmedOnboardingUrl}
                     </span>
                   </div>
                 ) : (
-                  <div className="text-[11px] text-zinc-500">
+                  <div className="text-[11px] text-[#8B95B0]">
                     No onboarding URL attached
                   </div>
                 )}
               </div>
             </div>
 
-            <div className="pt-3 border-t border-zinc-800/80 space-y-2">
+            <div className="pt-3 border-t border-white/[0.07] space-y-2">
               <div className="flex items-center justify-between text-[11px]">
-                <span className="text-zinc-400">Offer choice mode</span>
-                <span className="font-mono text-zinc-200">
+                <span className="text-[#8B95B0]">Offer choice mode</span>
+                <span className="font-mono text-[#F8FAFC]">
                   {form.allow_alternative_offer
                     ? "Primary + 1 alt"
                     : "Single offer"}
@@ -1035,9 +1035,9 @@ export function OfferPolicyEditor(): React.JSX.Element {
               </div>
 
               <div className="flex items-center justify-between text-[11px]">
-                <span className="text-zinc-400">Schema validation</span>
+                <span className="text-[#8B95B0]">Schema validation</span>
                 {liveValidation?.success ? (
-                  <span className="inline-flex items-center gap-1 font-mono text-emerald-400">
+                  <span className="inline-flex items-center gap-1 font-mono text-emerald-300">
                     <ShieldCheck className="h-3.5 w-3.5" />
                     Valid
                   </span>

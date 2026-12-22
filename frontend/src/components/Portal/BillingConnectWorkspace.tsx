@@ -186,7 +186,7 @@ function getConnectBadge(statusValue: string): StatusBadgeStyle {
     default:
       return {
         label: statusValue || "NOT_CONNECTED",
-        className: "border-zinc-700/80 bg-zinc-900 text-zinc-300",
+        className: "border-white/15 bg-[#050814] text-slate-300",
       };
   }
 }
@@ -213,7 +213,7 @@ function getBillingBadge(statusValue: string): StatusBadgeStyle {
     default:
       return {
         label: statusValue || "INACTIVE",
-        className: "border-zinc-700/80 bg-zinc-900 text-zinc-300",
+        className: "border-white/15 bg-[#050814] text-slate-300",
       };
   }
 }
@@ -229,7 +229,7 @@ function getAttributionStatusBadge(statusValue: string): StatusBadgeStyle {
     case "COMPLETED":
       return {
         label: "COMPLETED",
-        className: "border-zinc-700/80 bg-zinc-900 text-zinc-200",
+        className: "border-[#3B66FF]/40 bg-[#1B348A]/35 text-[#9BB8FF]",
       };
     case "CHURNED":
       return {
@@ -239,7 +239,7 @@ function getAttributionStatusBadge(statusValue: string): StatusBadgeStyle {
     default:
       return {
         label: statusValue,
-        className: "border-zinc-800 bg-zinc-900 text-zinc-400",
+        className: "border-white/10 bg-[#050814] text-[#8B95B0]",
       };
   }
 }
@@ -263,10 +263,10 @@ function BillingSkeleton(): React.JSX.Element {
   return (
     <div className="space-y-6">
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-        <div className="h-56 rounded-2xl border border-zinc-800/80 bg-zinc-900/50 animate-pulse" />
-        <div className="h-56 rounded-2xl border border-zinc-800/80 bg-zinc-900/50 animate-pulse" />
+        <div className="h-56 rounded-2xl border border-white/[0.08] bg-[#080C1B]/85 animate-pulse" />
+        <div className="h-56 rounded-2xl border border-white/[0.08] bg-[#080C1B]/85 animate-pulse" />
       </div>
-      <div className="h-72 rounded-2xl border border-zinc-800/80 bg-zinc-900/50 animate-pulse" />
+      <div className="h-72 rounded-2xl border border-white/[0.08] bg-[#080C1B]/85 animate-pulse" />
     </div>
   );
 }
@@ -645,11 +645,11 @@ export function BillingConnectWorkspace(): React.JSX.Element {
             <AlertCircle className="h-4 w-4 text-red-400 shrink-0" />
             <span>Unable to load workspace Connect &amp; Billing status</span>
           </div>
-          <p className="text-xs text-zinc-400">{tenantError}</p>
+          <p className="text-xs text-[#8B95B0]">{tenantError}</p>
           <button
             type="button"
             onClick={handleRetryTenant}
-            className="inline-flex items-center gap-1.5 h-9 rounded-md bg-zinc-50 px-3.5 text-xs font-medium text-zinc-950 hover:bg-zinc-200 transition-colors cursor-pointer"
+            className="inline-flex items-center gap-1.5 h-9 rounded-md bg-white px-3.5 text-xs font-medium text-[#03040A] hover:bg-slate-100 transition-colors cursor-pointer"
           >
             <RefreshCw className="h-3.5 w-3.5" />
             <span>Retry</span>
@@ -659,15 +659,15 @@ export function BillingConnectWorkspace(): React.JSX.Element {
         /* Section A & B: Stripe Connect + Platform Billing */
         <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
           {/* Section A: Stripe Connect Card */}
-          <section className="rounded-2xl border border-zinc-800/80 bg-zinc-900/50 p-5 sm:p-6 flex flex-col justify-between gap-5">
+          <section className="rounded-2xl border border-white/[0.08] bg-[#080C1B]/85 shadow-[inset_0_1px_0_rgba(255,255,255,0.06)] p-5 sm:p-6 flex flex-col justify-between gap-5">
             <div className="space-y-4">
               <div className="flex items-start justify-between gap-3">
                 <div className="space-y-1">
-                  <div className="inline-flex items-center gap-2 text-sm font-semibold text-zinc-100">
-                    <Link2 className="h-4 w-4 text-zinc-400" />
+                  <div className="inline-flex items-center gap-2 text-sm font-semibold text-[#F8FAFC]">
+                    <Link2 className="h-4 w-4 text-[#7EA6FF]" />
                     <h2>Stripe Connect (Customer Billing)</h2>
                   </div>
-                  <p className="text-xs text-zinc-400 leading-relaxed">
+                  <p className="text-xs text-[#8B95B0] leading-relaxed">
                     Authorizes Churn-Rescue to inspect active subscriber plans
                     and execute retention pauses, discounts, downsells, and
                     trial extensions directly inside your Stripe account.
@@ -680,17 +680,17 @@ export function BillingConnectWorkspace(): React.JSX.Element {
                 </span>
               </div>
 
-              <div className="rounded-xl border border-zinc-800/80 bg-[#09090b] p-3.5 space-y-2 text-xs">
+              <div className="rounded-xl border border-white/[0.08] bg-[#050814] p-3.5 space-y-2 text-xs">
                 <div className="flex items-center justify-between gap-3">
-                  <span className="text-zinc-400">Connected Account ID</span>
-                  <span className="font-mono text-zinc-100">
+                  <span className="text-[#8B95B0]">Connected Account ID</span>
+                  <span className="font-mono text-[#F8FAFC]">
                     {tenant?.stripe_account_id ?? "Not linked"}
                   </span>
                 </div>
                 {tenant && (
                   <div className="flex items-center justify-between gap-3">
-                    <span className="text-zinc-400">Last Updated</span>
-                    <span className="font-mono text-[11px] text-zinc-400 tabular-nums">
+                    <span className="text-[#8B95B0]">Last Updated</span>
+                    <span className="font-mono text-[11px] text-[#8B95B0] tabular-nums">
                       {formatUtcTimestamp(tenant.updated_at)}
                     </span>
                   </div>
@@ -705,7 +705,7 @@ export function BillingConnectWorkspace(): React.JSX.Element {
               )}
             </div>
 
-            <div className="pt-3 border-t border-zinc-800/80 flex flex-wrap items-center justify-between gap-3">
+            <div className="pt-3 border-t border-white/[0.07] flex flex-wrap items-center justify-between gap-3">
               {isConnected ? (
                 <>
                   <span className="text-[11px] text-emerald-300/90">
@@ -725,14 +725,14 @@ export function BillingConnectWorkspace(): React.JSX.Element {
                 </>
               ) : (
                 <>
-                  <span className="text-[11px] text-zinc-500">
+                  <span className="text-[11px] text-[#8B95B0]">
                     Standard OAuth link takes ~30 seconds.
                   </span>
                   <button
                     type="button"
                     onClick={() => void handleStartConnect()}
                     disabled={connectBusy}
-                    className="inline-flex items-center gap-2 h-9 rounded-md bg-zinc-50 px-4 text-xs font-medium text-zinc-950 hover:bg-zinc-200 disabled:opacity-50 transition-colors cursor-pointer"
+                    className="inline-flex items-center gap-2 h-9 rounded-md bg-white px-4 text-xs font-medium text-[#03040A] hover:bg-slate-100 disabled:opacity-50 transition-colors cursor-pointer"
                   >
                     {connectBusy ? (
                       <>
@@ -752,15 +752,15 @@ export function BillingConnectWorkspace(): React.JSX.Element {
           </section>
 
           {/* Section B: Hybrid RaaS Platform Billing Card */}
-          <section className="rounded-2xl border border-zinc-800/80 bg-zinc-900/50 p-5 sm:p-6 flex flex-col justify-between gap-5">
+          <section className="rounded-2xl border border-white/[0.08] bg-[#080C1B]/85 shadow-[inset_0_1px_0_rgba(255,255,255,0.06)] p-5 sm:p-6 flex flex-col justify-between gap-5">
             <div className="space-y-4">
               <div className="flex items-start justify-between gap-3">
                 <div className="space-y-1">
-                  <div className="inline-flex items-center gap-2 text-sm font-semibold text-zinc-100">
-                    <CreditCard className="h-4 w-4 text-zinc-400" />
+                  <div className="inline-flex items-center gap-2 text-sm font-semibold text-[#F8FAFC]">
+                    <CreditCard className="h-4 w-4 text-[#7EA6FF]" />
                     <h2>Hybrid RaaS Platform Billing</h2>
                   </div>
-                  <p className="text-xs text-zinc-400 leading-relaxed">
+                  <p className="text-xs text-[#8B95B0] leading-relaxed">
                     Base monthly platform subscription plus a 10% performance
                     commission metered strictly on verified saved subscriber
                     renewals (up to 3 billing cycles per save).
@@ -773,16 +773,16 @@ export function BillingConnectWorkspace(): React.JSX.Element {
                 </span>
               </div>
 
-              <div className="rounded-xl border border-zinc-800/80 bg-[#09090b] p-3.5 space-y-2 text-xs">
+              <div className="rounded-xl border border-white/[0.08] bg-[#050814] p-3.5 space-y-2 text-xs">
                 <div className="flex items-center justify-between gap-3">
-                  <span className="text-zinc-400">Performance Fee Rate</span>
-                  <span className="font-mono text-zinc-100 tabular-nums">
+                  <span className="text-[#8B95B0]">Performance Fee Rate</span>
+                  <span className="font-mono text-[#F8FAFC] tabular-nums">
                     10.00% · Max 3 cycles / save
                   </span>
                 </div>
                 <div className="flex items-center justify-between gap-3">
-                  <span className="text-zinc-400">Workspace Status</span>
-                  <span className="font-mono text-zinc-300">
+                  <span className="text-[#8B95B0]">Workspace Status</span>
+                  <span className="font-mono text-slate-300">
                     {tenant?.company_name ?? "Workspace"} ({billingStatus})
                   </span>
                 </div>
@@ -796,8 +796,8 @@ export function BillingConnectWorkspace(): React.JSX.Element {
               )}
             </div>
 
-            <div className="pt-3 border-t border-zinc-800/80 flex flex-wrap items-center justify-between gap-3">
-              <span className="text-[11px] text-zinc-500">
+            <div className="pt-3 border-t border-white/[0.07] flex flex-wrap items-center justify-between gap-3">
+              <span className="text-[11px] text-[#8B95B0]">
                 Zero charge for declined or failed rescues.
               </span>
               <div className="flex flex-wrap items-center gap-2.5">
@@ -808,8 +808,8 @@ export function BillingConnectWorkspace(): React.JSX.Element {
                     disabled={billingBusy}
                     className={`inline-flex items-center gap-1.5 h-9 rounded-md px-4 text-xs font-medium disabled:opacity-50 transition-colors cursor-pointer ${
                       needsCheckoutActivation
-                        ? "border border-zinc-800 bg-zinc-900 text-zinc-100 hover:bg-zinc-800"
-                        : "bg-zinc-50 text-zinc-950 hover:bg-zinc-200"
+                        ? "border border-white/10 bg-white/[0.04] text-slate-100 hover:bg-white/[0.08]"
+                        : "bg-white text-[#03040A] hover:bg-slate-100"
                     }`}
                   >
                     {billingBusy ? (
@@ -831,7 +831,7 @@ export function BillingConnectWorkspace(): React.JSX.Element {
                     type="button"
                     onClick={() => void handleBillingCheckout()}
                     disabled={billingBusy}
-                    className="inline-flex items-center gap-1.5 h-9 rounded-md bg-zinc-50 px-4 text-xs font-medium text-zinc-950 hover:bg-zinc-200 disabled:opacity-50 transition-colors cursor-pointer"
+                    className="inline-flex items-center gap-1.5 h-9 rounded-md bg-white px-4 text-xs font-medium text-[#03040A] hover:bg-slate-100 disabled:opacity-50 transition-colors cursor-pointer"
                   >
                     {billingBusy ? (
                       <>
@@ -853,28 +853,28 @@ export function BillingConnectWorkspace(): React.JSX.Element {
       )}
 
       {/* Section C: Commission Ledger */}
-      <section className="rounded-2xl border border-zinc-800/80 bg-zinc-900/50 overflow-hidden">
-        <div className="px-5 py-4 border-b border-zinc-800/80 flex flex-wrap items-center justify-between gap-4">
+      <section className="rounded-2xl border border-white/[0.08] bg-[#080C1B]/85 shadow-[inset_0_1px_0_rgba(255,255,255,0.06)] overflow-hidden">
+        <div className="px-5 py-4 border-b border-white/[0.07] flex flex-wrap items-center justify-between gap-4">
           <div className="space-y-0.5">
-            <div className="inline-flex items-center gap-2 text-sm font-semibold text-zinc-100">
-              <Receipt className="h-4 w-4 text-zinc-400" />
+            <div className="inline-flex items-center gap-2 text-sm font-semibold text-[#F8FAFC]">
+              <Receipt className="h-4 w-4 text-[#7EA6FF]" />
               <h2>Commission Ledger &amp; Attributions</h2>
             </div>
-            <p className="text-xs text-zinc-400">
+            <p className="text-xs text-[#8B95B0]">
               Verified renewal invoices and 3-cycle attribution tracking for{" "}
               {tenant?.company_name ?? "your workspace"}.
             </p>
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
-            <div className="inline-flex rounded-md border border-zinc-800 bg-[#09090b] p-0.5">
+            <div className="inline-flex rounded-md border border-white/[0.08] bg-[#050814] p-0.5">
               <button
                 type="button"
                 onClick={() => setActiveLedgerTab("entries")}
                 className={`rounded px-2.5 py-1 font-mono text-[11px] transition-colors cursor-pointer ${
                   activeLedgerTab === "entries"
-                    ? "bg-zinc-800 text-zinc-50"
-                    : "text-zinc-400 hover:text-zinc-200"
+                    ? "bg-[#2548FF] text-white"
+                    : "text-[#8B95B0] hover:text-slate-200"
                 }`}
               >
                 Invoice Entries ({ledger?.entries.length ?? 0})
@@ -884,15 +884,15 @@ export function BillingConnectWorkspace(): React.JSX.Element {
                 onClick={() => setActiveLedgerTab("attributions")}
                 className={`rounded px-2.5 py-1 font-mono text-[11px] transition-colors cursor-pointer ${
                   activeLedgerTab === "attributions"
-                    ? "bg-zinc-800 text-zinc-50"
-                    : "text-zinc-400 hover:text-zinc-200"
+                    ? "bg-[#2548FF] text-white"
+                    : "text-[#8B95B0] hover:text-slate-200"
                 }`}
               >
                 Attributions ({ledger?.attributions.length ?? 0})
               </button>
             </div>
 
-            <label className="inline-flex items-center gap-1.5 text-[11px] text-zinc-400">
+            <label className="inline-flex items-center gap-1.5 text-[11px] text-[#8B95B0]">
               <span>Limit</span>
               <select
                 aria-label="Ledger row limit"
@@ -903,7 +903,7 @@ export function BillingConnectWorkspace(): React.JSX.Element {
                     loadLedgerWithLimit(val);
                   }
                 }}
-                className="h-8 rounded-md border border-zinc-800 bg-[#09090b] px-2 font-mono text-[11px] text-zinc-200 focus:outline-none focus:border-zinc-600 cursor-pointer"
+                className="h-8 rounded-md border border-white/[0.10] bg-[#050814] px-2 font-mono text-[11px] text-slate-200 focus:outline-none focus:border-[#3B66FF] cursor-pointer"
               >
                 <option value={25}>25</option>
                 <option value={50}>50</option>
@@ -915,7 +915,7 @@ export function BillingConnectWorkspace(): React.JSX.Element {
               type="button"
               onClick={() => loadLedgerWithLimit(ledgerLimit)}
               disabled={ledgerRefreshing || ledgerLoading}
-              className="inline-flex items-center gap-1.5 h-8 rounded-md border border-zinc-800 bg-zinc-900 px-2.5 text-[11px] font-medium text-zinc-300 hover:bg-zinc-800 disabled:opacity-50 transition-colors cursor-pointer"
+              className="inline-flex items-center gap-1.5 h-8 rounded-md border border-white/10 bg-white/[0.04] px-2.5 text-[11px] font-medium text-slate-200 hover:bg-white/[0.08] disabled:opacity-50 transition-colors cursor-pointer"
             >
               <RefreshCw
                 className={`h-3 w-3 ${
@@ -929,38 +929,38 @@ export function BillingConnectWorkspace(): React.JSX.Element {
 
         {/* Summary Strip */}
         {ledger && (
-          <div className="grid grid-cols-2 lg:grid-cols-4 gap-px bg-zinc-800/80 border-b border-zinc-800/80">
-            <div className="bg-[#0b0b0e] p-4 space-y-1">
-              <div className="text-[11px] text-zinc-400">
+          <div className="grid grid-cols-2 lg:grid-cols-4 gap-px bg-white/[0.07] border-b border-white/[0.07]">
+            <div className="bg-[#050814]/90 p-4 space-y-1">
+              <div className="text-[11px] text-[#8B95B0]">
                 Verified Saved Revenue
               </div>
-              <div className="text-base font-semibold text-zinc-50 tabular-nums">
+              <div className="text-base font-semibold text-[#F8FAFC] tabular-nums">
                 {formatMoneyFromCents(ledger.summary.total_invoice_paid_cents)}
               </div>
             </div>
-            <div className="bg-[#0b0b0e] p-4 space-y-1">
-              <div className="text-[11px] text-zinc-400">
+            <div className="bg-[#050814]/90 p-4 space-y-1">
+              <div className="text-[11px] text-[#8B95B0]">
                 Total 10% Commission
               </div>
-              <div className="text-base font-semibold text-zinc-50 tabular-nums">
+              <div className="text-base font-semibold text-[#F8FAFC] tabular-nums">
                 {formatMoneyFromCents(
                   ledger.summary.total_commission_due_cents
                 )}
               </div>
             </div>
-            <div className="bg-[#0b0b0e] p-4 space-y-1">
-              <div className="text-[11px] text-zinc-400">
+            <div className="bg-[#050814]/90 p-4 space-y-1">
+              <div className="text-[11px] text-[#8B95B0]">
                 Active Attributions
               </div>
-              <div className="text-base font-semibold text-zinc-50 tabular-nums">
+              <div className="text-base font-semibold text-[#F8FAFC] tabular-nums">
                 {ledger.summary.active_attributions_count}
               </div>
             </div>
-            <div className="bg-[#0b0b0e] p-4 space-y-1">
-              <div className="text-[11px] text-zinc-400">
+            <div className="bg-[#050814]/90 p-4 space-y-1">
+              <div className="text-[11px] text-[#8B95B0]">
                 Completed / Churned
               </div>
-              <div className="text-base font-semibold text-zinc-50 tabular-nums">
+              <div className="text-base font-semibold text-[#F8FAFC] tabular-nums">
                 {ledger.summary.completed_attributions_count} /{" "}
                 {ledger.summary.churned_attributions_count}
               </div>
@@ -974,11 +974,11 @@ export function BillingConnectWorkspace(): React.JSX.Element {
               <AlertCircle className="h-4 w-4 text-red-400 shrink-0" />
               <span>Failed to load commission ledger</span>
             </div>
-            <p className="text-xs text-zinc-400">{ledgerError}</p>
+            <p className="text-xs text-[#8B95B0]">{ledgerError}</p>
             <button
               type="button"
               onClick={() => loadLedgerWithLimit(ledgerLimit)}
-              className="inline-flex items-center gap-1.5 h-8 rounded-md bg-zinc-50 px-3 text-xs font-medium text-zinc-950 hover:bg-zinc-200 transition-colors cursor-pointer"
+              className="inline-flex items-center gap-1.5 h-8 rounded-md bg-white px-3 text-xs font-medium text-[#03040A] hover:bg-slate-100 transition-colors cursor-pointer"
             >
               <RefreshCw className="h-3.5 w-3.5" />
               <span>Retry</span>
@@ -986,19 +986,19 @@ export function BillingConnectWorkspace(): React.JSX.Element {
           </div>
         ) : ledgerLoading || !ledger ? (
           <div className="p-6 space-y-3">
-            <div className="h-10 rounded bg-zinc-950/60 animate-pulse" />
-            <div className="h-10 rounded bg-zinc-950/60 animate-pulse" />
+            <div className="h-10 rounded bg-[#050814]/80 animate-pulse" />
+            <div className="h-10 rounded bg-[#050814]/80 animate-pulse" />
           </div>
         ) : activeLedgerTab === "entries" ? (
           ledger.entries.length === 0 ? (
             <div className="p-8 sm:p-10 text-center space-y-3">
-              <div className="mx-auto h-10 w-10 rounded-xl border border-zinc-800 bg-zinc-950 flex items-center justify-center text-zinc-400">
+              <div className="mx-auto h-10 w-10 rounded-xl border border-white/[0.08] bg-[#050814] flex items-center justify-center text-[#7EA6FF]">
                 <Receipt className="h-5 w-5" />
               </div>
-              <h3 className="text-sm font-medium text-zinc-100">
+              <h3 className="text-sm font-medium text-[#F8FAFC]">
                 No commission entries recorded yet
               </h3>
-              <p className="text-xs text-zinc-400 max-w-md mx-auto leading-relaxed">
+              <p className="text-xs text-[#8B95B0] max-w-md mx-auto leading-relaxed">
                 Commissions appear automatically once Churn-Rescue verifies
                 paid subscriber renewal invoices via Stripe Connect webhooks
                 (up to 3 paid cycles per save).
@@ -1008,7 +1008,7 @@ export function BillingConnectWorkspace(): React.JSX.Element {
             <div className="overflow-x-auto">
               <table className="w-full text-left border-collapse">
                 <thead>
-                  <tr className="border-b border-zinc-800/80 bg-zinc-950/60 font-mono text-[11px] uppercase tracking-wider text-zinc-500">
+                  <tr className="border-b border-white/[0.07] bg-[#050814]/75 font-mono text-[11px] uppercase tracking-wider text-[#8B95B0]">
                     <th className="py-3 px-5 font-medium">Recorded</th>
                     <th className="py-3 px-4 font-medium">Customer / Sub</th>
                     <th className="py-3 px-4 font-medium">Save Outcome</th>
@@ -1022,7 +1022,7 @@ export function BillingConnectWorkspace(): React.JSX.Element {
                     <th className="py-3 px-5 font-medium">Stripe Invoice</th>
                   </tr>
                 </thead>
-                <tbody className="divide-y divide-zinc-800/70 text-xs">
+                <tbody className="divide-y divide-white/[0.06] text-xs">
                   {ledger.entries.map((entry: CommissionLedgerItem) => {
                     const attr = attributionById.get(entry.attribution_id);
                     const attrStatusBadge = attr
@@ -1031,22 +1031,22 @@ export function BillingConnectWorkspace(): React.JSX.Element {
                     return (
                       <tr
                         key={entry.id}
-                        className="hover:bg-zinc-900/70 transition-colors"
+                        className="hover:bg-[#0D1530]/65 transition-colors"
                       >
-                        <td className="py-3.5 px-5 font-mono text-[11px] text-zinc-400 whitespace-nowrap tabular-nums">
+                        <td className="py-3.5 px-5 font-mono text-[11px] text-[#8B95B0] whitespace-nowrap tabular-nums">
                           {formatUtcTimestamp(entry.created_at)}
                         </td>
                         <td className="py-3.5 px-4 whitespace-nowrap">
-                          <div className="font-mono text-zinc-200">
+                          <div className="font-mono text-slate-200">
                             {attr?.stripe_customer_id ?? entry.stripe_subscription_id}
                           </div>
-                          <div className="font-mono text-[10px] text-zinc-500">
+                          <div className="font-mono text-[10px] text-[#8B95B0]">
                             {entry.stripe_subscription_id}
                           </div>
                         </td>
                         <td className="py-3.5 px-4 whitespace-nowrap">
                           <div className="flex items-center gap-2">
-                            <span className="text-zinc-200">
+                            <span className="text-slate-200">
                               {attr
                                 ? formatOutcomeLabel(attr.saved_outcome)
                                 : "Saved"}
@@ -1060,11 +1060,11 @@ export function BillingConnectWorkspace(): React.JSX.Element {
                             )}
                           </div>
                         </td>
-                        <td className="py-3.5 px-4 font-mono text-zinc-300 whitespace-nowrap tabular-nums">
+                        <td className="py-3.5 px-4 font-mono text-slate-300 whitespace-nowrap tabular-nums">
                           Cycle {entry.cycle_number}
                           {attr ? `/${attr.cycles_total}` : "/3"}
                         </td>
-                        <td className="py-3.5 px-4 text-right font-mono text-zinc-200 whitespace-nowrap tabular-nums">
+                        <td className="py-3.5 px-4 text-right font-mono text-slate-200 whitespace-nowrap tabular-nums">
                           {formatMoneyFromCents(
                             entry.invoice_paid_cents,
                             entry.currency
@@ -1077,11 +1077,11 @@ export function BillingConnectWorkspace(): React.JSX.Element {
                               entry.currency
                             )}
                           </div>
-                          <div className="font-mono text-[10px] text-zinc-500">
+                          <div className="font-mono text-[10px] text-[#8B95B0]">
                             {formatCommissionPercent(entry.commission_rate_bps)}
                           </div>
                         </td>
-                        <td className="py-3.5 px-5 font-mono text-[11px] text-zinc-400 whitespace-nowrap">
+                        <td className="py-3.5 px-5 font-mono text-[11px] text-[#8B95B0] whitespace-nowrap">
                           {entry.stripe_invoice_id}
                         </td>
                       </tr>
@@ -1093,13 +1093,13 @@ export function BillingConnectWorkspace(): React.JSX.Element {
           )
         ) : ledger.attributions.length === 0 ? (
           <div className="p-8 sm:p-10 text-center space-y-3">
-            <div className="mx-auto h-10 w-10 rounded-xl border border-zinc-800 bg-zinc-950 flex items-center justify-center text-zinc-400">
+            <div className="mx-auto h-10 w-10 rounded-xl border border-white/[0.08] bg-[#050814] flex items-center justify-center text-[#7EA6FF]">
               <Receipt className="h-5 w-5" />
             </div>
-            <h3 className="text-sm font-medium text-zinc-100">
+            <h3 className="text-sm font-medium text-[#F8FAFC]">
               No saved attributions yet
             </h3>
-            <p className="text-xs text-zinc-400 max-w-md mx-auto leading-relaxed">
+            <p className="text-xs text-[#8B95B0] max-w-md mx-auto leading-relaxed">
               An attribution record is created automatically whenever a
               subscriber accepts a pause, discount, downsell, or trial
               extension offer.
@@ -1109,7 +1109,7 @@ export function BillingConnectWorkspace(): React.JSX.Element {
           <div className="overflow-x-auto">
             <table className="w-full text-left border-collapse">
               <thead>
-                <tr className="border-b border-zinc-800/80 bg-zinc-950/60 font-mono text-[11px] uppercase tracking-wider text-zinc-500">
+                <tr className="border-b border-white/[0.07] bg-[#050814]/75 font-mono text-[11px] uppercase tracking-wider text-[#8B95B0]">
                   <th className="py-3 px-5 font-medium">Created</th>
                   <th className="py-3 px-4 font-medium">Customer</th>
                   <th className="py-3 px-4 font-medium">Subscription</th>
@@ -1119,30 +1119,30 @@ export function BillingConnectWorkspace(): React.JSX.Element {
                   <th className="py-3 px-5 font-medium">Status</th>
                 </tr>
               </thead>
-              <tbody className="divide-y divide-zinc-800/70 text-xs">
+              <tbody className="divide-y divide-white/[0.06] text-xs">
                 {ledger.attributions.map((attr: AttributionItem) => {
                   const statusBadge = getAttributionStatusBadge(attr.status);
                   return (
                     <tr
                       key={attr.id}
-                      className="hover:bg-zinc-900/70 transition-colors"
+                      className="hover:bg-[#0D1530]/65 transition-colors"
                     >
-                      <td className="py-3.5 px-5 font-mono text-[11px] text-zinc-400 whitespace-nowrap tabular-nums">
+                      <td className="py-3.5 px-5 font-mono text-[11px] text-[#8B95B0] whitespace-nowrap tabular-nums">
                         {formatUtcTimestamp(attr.created_at)}
                       </td>
-                      <td className="py-3.5 px-4 font-mono text-zinc-200 whitespace-nowrap">
+                      <td className="py-3.5 px-4 font-mono text-slate-200 whitespace-nowrap">
                         {attr.stripe_customer_id}
                       </td>
-                      <td className="py-3.5 px-4 font-mono text-[11px] text-zinc-400 whitespace-nowrap">
+                      <td className="py-3.5 px-4 font-mono text-[11px] text-[#8B95B0] whitespace-nowrap">
                         {attr.stripe_subscription_id}
                       </td>
-                      <td className="py-3.5 px-4 text-zinc-200 whitespace-nowrap">
+                      <td className="py-3.5 px-4 text-slate-200 whitespace-nowrap">
                         {formatOutcomeLabel(attr.saved_outcome)}
                       </td>
-                      <td className="py-3.5 px-4 font-mono text-zinc-300 whitespace-nowrap tabular-nums">
+                      <td className="py-3.5 px-4 font-mono text-slate-300 whitespace-nowrap tabular-nums">
                         {attr.cycles_billed}/{attr.cycles_total}
                       </td>
-                      <td className="py-3.5 px-4 font-mono text-zinc-300 whitespace-nowrap tabular-nums">
+                      <td className="py-3.5 px-4 font-mono text-slate-300 whitespace-nowrap tabular-nums">
                         {formatCommissionPercent(attr.commission_rate_bps)}
                       </td>
                       <td className="py-3.5 px-5 whitespace-nowrap">
@@ -1166,16 +1166,16 @@ export function BillingConnectWorkspace(): React.JSX.Element {
         <div
           role="dialog"
           aria-modal="true"
-          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/75 backdrop-blur-xs"
+          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 backdrop-blur-xs"
         >
-          <div className="max-w-md w-full rounded-2xl border border-zinc-800 bg-[#0d0d10] p-6 space-y-5 shadow-[0_24px_80px_-24px_rgba(0,0,0,0.9)]">
+          <div className="max-w-md w-full rounded-2xl border border-white/[0.10] bg-[#080C1B] p-6 space-y-5 shadow-[0_24px_80px_-24px_rgba(3,4,10,0.95),0_0_60px_-20px_rgba(37,72,255,0.28)]">
             <div className="flex items-start justify-between gap-3">
               <div className="space-y-1.5">
                 <div className="inline-flex items-center gap-2 rounded-md border border-red-900/60 bg-red-950/30 px-2.5 py-1 font-mono text-[11px] text-red-300">
                   <ShieldAlert className="h-3.5 w-3.5" />
                   <span>Confirm Disconnect</span>
                 </div>
-                <h3 className="text-base font-semibold text-zinc-50">
+                <h3 className="text-base font-semibold text-[#F8FAFC]">
                   Disconnect Stripe Account?
                 </h3>
               </div>
@@ -1184,16 +1184,16 @@ export function BillingConnectWorkspace(): React.JSX.Element {
                 onClick={() => setShowDisconnectModal(false)}
                 disabled={disconnectBusy}
                 aria-label="Cancel disconnect"
-                className="rounded-md p-1 text-zinc-400 hover:bg-zinc-900 hover:text-zinc-100 transition-colors cursor-pointer"
+                className="rounded-md p-1 text-[#8B95B0] hover:bg-white/[0.08] hover:text-[#F8FAFC] transition-colors cursor-pointer"
               >
                 <X className="h-4 w-4" />
               </button>
             </div>
 
-            <p className="text-xs text-zinc-400 leading-relaxed">
+            <p className="text-xs text-[#8B95B0] leading-relaxed">
               Live retention offers (pauses, discounts, downsells, and trial
               extensions) cannot execute in Stripe while{" "}
-              <span className="font-mono text-zinc-200">
+              <span className="font-mono text-slate-200">
                 {tenant?.stripe_account_id ?? "your account"}
               </span>{" "}
               is disconnected.
@@ -1211,7 +1211,7 @@ export function BillingConnectWorkspace(): React.JSX.Element {
                 type="button"
                 onClick={() => setShowDisconnectModal(false)}
                 disabled={disconnectBusy}
-                className="h-9 rounded-md border border-zinc-800 bg-zinc-900 px-3.5 text-xs font-medium text-zinc-200 hover:bg-zinc-800 disabled:opacity-50 transition-colors cursor-pointer"
+                className="h-9 rounded-md border border-white/10 bg-white/[0.04] px-3.5 text-xs font-medium text-slate-200 hover:bg-white/[0.08] disabled:opacity-50 transition-colors cursor-pointer"
               >
                 Cancel
               </button>
