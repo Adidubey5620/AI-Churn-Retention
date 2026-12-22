@@ -646,6 +646,51 @@ async def test_platform_checkout_completed_activates_tenant_billing():
     assert tenant.billing_subscription_id == "sub_platform_01"
     assert tenant.billing_status == "ACTIVE"
 
+    # Re-delivering checkout.session.completed after /sync is cleanly idempotent
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=app), base_url="http://test"
+    ) as client:
+        resp_dup = await client.post(
+            "/api/webhook/stripe",
+            content=raw,
+            headers={"Stripe-Signature": sig},
+        )
+    assert resp_dup.status_code == 200
+    assert resp_dup.json()["action_taken"] == "billing_updated"
+    assert tenant.billing_status == "ACTIVE"
+
+    # Unpaid delayed checkout.session.completed must not prematurely activate billing
+    tenant_unpaid = _make_tenant(billing_status="INACTIVE")
+    fake_db.tenants.append(tenant_unpaid)
+    unpaid_event = {
+        "id": "evt_checkout_unpaid",
+        "type": "checkout.session.completed",
+        "data": {
+            "object": {
+                "id": "cs_test_unpaid",
+                "mode": "subscription",
+                "status": "complete",
+                "payment_status": "unpaid",
+                "customer": "cus_platform_unpaid",
+                "subscription": "sub_platform_unpaid",
+                "metadata": {"tenant_id": str(tenant_unpaid.id)},
+            }
+        },
+    }
+    raw_unpaid = json.dumps(unpaid_event).encode("utf-8")
+    sig_unpaid = _sign_stripe_payload(raw_unpaid, TEST_PLATFORM_WEBHOOK_SECRET)
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=app), base_url="http://test"
+    ) as client:
+        resp_unpaid = await client.post(
+            "/api/webhook/stripe",
+            content=raw_unpaid,
+            headers={"Stripe-Signature": sig_unpaid},
+        )
+    assert resp_unpaid.status_code == 200
+    assert resp_unpaid.json()["action_taken"] == "ignored"
+    assert tenant_unpaid.billing_status == "INACTIVE"
+
 
 # ---------------------------------------------------------------------------
 # 7. Platform customer.subscription.updated transitions PAST_DUE <-> ACTIVE

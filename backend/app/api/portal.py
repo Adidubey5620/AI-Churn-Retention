@@ -24,6 +24,8 @@ from app.schemas.portal import (
     AttributionItem,
     BillingCheckoutResponse,
     BillingPortalResponse,
+    BillingSyncRequest,
+    BillingSyncResponse,
     CommissionLedgerItem,
     InstallDiagnosticError,
     LedgerSummary,
@@ -42,9 +44,11 @@ from app.schemas.portal import (
     SigningSecretRotateResponse,
 )
 from app.services.billing import (
+    BillingSyncForbiddenError,
     create_platform_billing_portal_session,
     create_platform_checkout_session,
     ensure_platform_customer,
+    sync_platform_billing_for_tenant,
 )
 from app.services.gemini import (
     GeminiFallbackError,
@@ -343,6 +347,73 @@ async def create_portal_billing_portal(
         founder_id=str(founder.id),
     )
     return BillingPortalResponse(portal_url=portal_url)
+
+
+@router.post("/billing/sync", response_model=BillingSyncResponse)
+async def sync_portal_billing(
+    body: BillingSyncRequest | None = Body(default=None),
+    founder_and_tenant: tuple[FounderUser, Tenant] = Depends(get_current_founder),
+    db: AsyncSession = Depends(get_db),
+) -> BillingSyncResponse:
+    """Verify and synchronize the workspace's platform billing status directly from Stripe."""
+    _, tenant = founder_and_tenant
+    if not settings.STRIPE_SECRET_KEY.strip():
+        logger.error("platform_billing_not_configured")
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="Platform billing is not configured.",
+        )
+
+    requested_session_id = body.session_id if body is not None else None
+    try:
+        synced, detail = await sync_platform_billing_for_tenant(
+            db,
+            tenant,
+            session_id=requested_session_id,
+        )
+    except BillingSyncForbiddenError as exc:
+        logger.warning(
+            "platform_billing_sync_forbidden",
+            tenant_id=str(tenant.id),
+            checkout_session_id=requested_session_id,
+        )
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail=str(exc),
+        ) from exc
+    except stripe.InvalidRequestError as exc:
+        if getattr(exc, "http_status", None) == 404:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail="Stripe Checkout session was not found.",
+            ) from exc
+        logger.error(
+            "platform_billing_sync_invalid_request",
+            tenant_id=str(tenant.id),
+            error=str(exc),
+        )
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Unable to verify Stripe Checkout session.",
+        ) from exc
+    except stripe.StripeError as exc:
+        logger.error(
+            "platform_billing_sync_failed",
+            tenant_id=str(tenant.id),
+            error=str(exc),
+        )
+        raise HTTPException(
+            status_code=status.HTTP_502_BAD_GATEWAY,
+            detail="Unable to sync billing status from Stripe.",
+        ) from exc
+
+    return BillingSyncResponse(
+        synced=synced,
+        billing_status=tenant.billing_status,
+        billing_customer_id=tenant.billing_customer_id,
+        billing_subscription_id=tenant.billing_subscription_id,
+        detail=detail,
+    )
 
 
 @router.get("/overview", response_model=PortalOverviewResponse)

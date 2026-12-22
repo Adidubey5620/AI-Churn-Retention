@@ -25,6 +25,7 @@ import type {
   AttributionItem,
   BillingCheckoutResponse,
   BillingPortalResponse,
+  BillingSyncResponse,
   CommissionLedgerItem,
   ConnectDisconnectResponse,
   ConnectStartResponse,
@@ -298,18 +299,22 @@ export function BillingConnectWorkspace(): React.JSX.Element {
   const [disconnectError, setDisconnectError] = useState<string | null>(null);
 
   const [billingBusy, setBillingBusy] = useState<boolean>(false);
+  const [billingSyncBusy, setBillingSyncBusy] = useState<boolean>(false);
   const [billingActionError, setBillingActionError] = useState<string | null>(
     null
   );
+  const [syncFeedbackMsg, setSyncFeedbackMsg] = useState<string | null>(null);
 
   const [dismissedBannerKey, setDismissedBannerKey] = useState<string | null>(
     null
   );
   const refreshedCallbackRef = useRef<string | null>(null);
+  const syncedCheckoutKeyRef = useRef<string | null>(null);
 
   const connectParam = searchParams.get("connect");
   const reasonParam = searchParams.get("reason");
   const checkoutParam = searchParams.get("checkout");
+  const sessionIdParam = searchParams.get("session_id");
 
   const activeBanner = useMemo(() => {
     const resolved = resolveCallbackBanner(
@@ -413,6 +418,69 @@ export function BillingConnectWorkspace(): React.JSX.Element {
       setTenantLoading(false);
     });
   }, [fetchTenant]);
+
+  const runBillingSync = useCallback(
+    async (sessionId: string | null, opts?: { isAutoSync?: boolean }) => {
+      setBillingSyncBusy(true);
+      setBillingActionError(null);
+      setSyncFeedbackMsg(null);
+      try {
+        const trimmedSessionId = sessionId?.trim() ?? "";
+        const res = await fetch("/api/portal/billing/sync", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(
+            trimmedSessionId ? { session_id: trimmedSessionId } : {}
+          ),
+          cache: "no-store",
+        });
+        const payload: unknown = await res.json().catch(() => null);
+        if (!res.ok) {
+          setBillingActionError(extractFastApiError(payload));
+          return;
+        }
+
+        const data = payload as BillingSyncResponse;
+        setTenant((prev) =>
+          prev
+            ? {
+                ...prev,
+                billing_status: data.billing_status,
+              }
+            : prev
+        );
+
+        const { data: refreshedTenant } = await fetchTenant();
+        if (refreshedTenant) {
+          setTenant(refreshedTenant);
+        }
+        await refreshWorkspace();
+
+        if (data.synced || !opts?.isAutoSync) {
+          setSyncFeedbackMsg(data.detail);
+        }
+      } catch {
+        setBillingActionError(
+          "Network error while synchronizing Stripe billing status."
+        );
+      } finally {
+        setBillingSyncBusy(false);
+      }
+    },
+    [fetchTenant, refreshWorkspace]
+  );
+
+  useEffect(() => {
+    if (checkoutParam !== "success") {
+      return;
+    }
+    const syncKey = `success|${sessionIdParam ?? ""}`;
+    if (syncedCheckoutKeyRef.current === syncKey) {
+      return;
+    }
+    syncedCheckoutKeyRef.current = syncKey;
+    void runBillingSync(sessionIdParam, { isAutoSync: true });
+  }, [checkoutParam, runBillingSync, sessionIdParam]);
 
   const loadLedgerWithLimit = useCallback(
     (nextLimit: LedgerLimitOption) => {
@@ -624,7 +692,9 @@ export function BillingConnectWorkspace(): React.JSX.Element {
             <div className="space-y-0.5">
               <div className="font-semibold">{activeBanner.title}</div>
               <p className="opacity-90 leading-relaxed">
-                {activeBanner.description}
+                {checkoutParam === "success" && billingSyncBusy
+                  ? "Syncing billing status..."
+                  : activeBanner.description}
               </p>
             </div>
           </div>
@@ -794,6 +864,20 @@ export function BillingConnectWorkspace(): React.JSX.Element {
                   <span>{billingActionError}</span>
                 </div>
               )}
+
+              {billingSyncBusy && (
+                <div className="rounded-lg border border-[#3B66FF]/40 bg-[#1B348A]/25 px-3.5 py-2.5 flex items-center gap-2 text-xs text-[#9BB8FF]">
+                  <RefreshCw className="h-3.5 w-3.5 animate-spin shrink-0" />
+                  <span>Syncing billing status...</span>
+                </div>
+              )}
+
+              {!billingSyncBusy && syncFeedbackMsg && !billingActionError && (
+                <div className="rounded-lg border border-white/[0.09] bg-[#050814] px-3.5 py-2.5 flex items-center gap-2 text-xs text-slate-200">
+                  <CheckCircle2 className="h-3.5 w-3.5 text-[#7EA6FF] shrink-0" />
+                  <span>{syncFeedbackMsg}</span>
+                </div>
+              )}
             </div>
 
             <div className="pt-3 border-t border-white/[0.07] flex flex-wrap items-center justify-between gap-3">
@@ -805,7 +889,7 @@ export function BillingConnectWorkspace(): React.JSX.Element {
                   <button
                     type="button"
                     onClick={() => void handleBillingPortal()}
-                    disabled={billingBusy}
+                    disabled={billingBusy || billingSyncBusy}
                     className={`inline-flex items-center gap-1.5 h-9 rounded-md px-4 text-xs font-medium disabled:opacity-50 transition-colors cursor-pointer ${
                       needsCheckoutActivation
                         ? "border border-white/10 bg-white/[0.04] text-slate-100 hover:bg-white/[0.08]"
@@ -827,24 +911,43 @@ export function BillingConnectWorkspace(): React.JSX.Element {
                 )}
 
                 {needsCheckoutActivation && (
-                  <button
-                    type="button"
-                    onClick={() => void handleBillingCheckout()}
-                    disabled={billingBusy}
-                    className="inline-flex items-center gap-1.5 h-9 rounded-md bg-white px-4 text-xs font-medium text-[#03040A] hover:bg-slate-100 disabled:opacity-50 transition-colors cursor-pointer"
-                  >
-                    {billingBusy ? (
-                      <>
-                        <RefreshCw className="h-3.5 w-3.5 animate-spin" />
-                        <span>Redirecting...</span>
-                      </>
-                    ) : (
-                      <>
-                        <span>Activate Platform Billing</span>
-                        <ExternalLink className="h-3.5 w-3.5" />
-                      </>
-                    )}
-                  </button>
+                  <>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        void runBillingSync(null, { isAutoSync: false })
+                      }
+                      disabled={billingBusy || billingSyncBusy}
+                      className="inline-flex items-center gap-1.5 h-9 rounded-md border border-white/10 bg-white/[0.04] px-3.5 text-xs font-medium text-slate-200 hover:border-[#3B66FF]/50 hover:bg-white/[0.08] disabled:opacity-50 transition-colors cursor-pointer"
+                    >
+                      <RefreshCw
+                        className={`h-3.5 w-3.5 ${
+                          billingSyncBusy ? "animate-spin text-[#7EA6FF]" : ""
+                        }`}
+                      />
+                      <span>
+                        {billingSyncBusy ? "Syncing..." : "Sync Status"}
+                      </span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => void handleBillingCheckout()}
+                      disabled={billingBusy || billingSyncBusy}
+                      className="inline-flex items-center gap-1.5 h-9 rounded-md bg-white px-4 text-xs font-medium text-[#03040A] hover:bg-slate-100 disabled:opacity-50 transition-colors cursor-pointer"
+                    >
+                      {billingBusy ? (
+                        <>
+                          <RefreshCw className="h-3.5 w-3.5 animate-spin" />
+                          <span>Redirecting...</span>
+                        </>
+                      ) : (
+                        <>
+                          <span>Activate Platform Billing</span>
+                          <ExternalLink className="h-3.5 w-3.5" />
+                        </>
+                      )}
+                    </button>
+                  </>
                 )}
               </div>
             </div>

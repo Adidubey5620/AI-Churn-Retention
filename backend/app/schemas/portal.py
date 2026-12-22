@@ -22,6 +22,7 @@ from app.schemas.policy import TenantOfferPolicy
 from app.schemas.session import IntentClassification
 
 _STRIPE_PRICE_ID_PATTERN = re.compile(r"^price_[a-zA-Z0-9]+$")
+_STRIPE_CHECKOUT_SESSION_PATTERN = re.compile(r"^cs_[a-zA-Z0-9_]+$")
 
 
 def _coerce_price_float(value: Any) -> float | None:
@@ -219,6 +220,40 @@ class BillingPortalResponse(BaseModel):
     model_config = ConfigDict(strict=True, frozen=True)
 
     portal_url: str
+
+
+class BillingSyncRequest(BaseModel):
+    """Optional payload for POST /api/portal/billing/sync."""
+
+    model_config = ConfigDict(strict=True, frozen=True)
+
+    session_id: str | None = Field(default=None, max_length=255)
+
+    @field_validator("session_id")
+    @classmethod
+    def _validate_session_id(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        cleaned = value.strip()
+        if not cleaned:
+            return None
+        if not _STRIPE_CHECKOUT_SESSION_PATTERN.match(cleaned):
+            raise ValueError(
+                "session_id must be a valid Stripe Checkout Session ID (cs_...)"
+            )
+        return cleaned
+
+
+class BillingSyncResponse(BaseModel):
+    """Updated platform billing status returned by POST /api/portal/billing/sync."""
+
+    model_config = ConfigDict(strict=True, frozen=True)
+
+    synced: bool
+    billing_status: str
+    billing_customer_id: str | None = None
+    billing_subscription_id: str | None = None
+    detail: str
 
 
 class OnboardingChecklist(BaseModel):

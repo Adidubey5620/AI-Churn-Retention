@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Mapping
+from datetime import datetime, timezone
 from typing import Any
 from uuid import UUID
 
@@ -16,6 +17,12 @@ from app.config import settings
 from app.database import get_db
 from app.models.tenant import Tenant
 from app.schemas.webhook import WebhookAckResponse
+from app.services.billing import (
+    STRIPE_BILLING_STATUS_MAP,
+    _as_dict,
+    activate_platform_billing_from_session,
+    extract_checkout_session_tenant_id,
+)
 from app.services.commission import (
     _extract_id_or_str,
     process_invoice_payment_succeeded,
@@ -25,22 +32,12 @@ from app.services.commission import (
 logger = structlog.get_logger(__name__)
 router = APIRouter(prefix="/api/webhook", tags=["webhook"])
 
-_STRIPE_BILLING_STATUS_MAP: dict[str, str] = {
-    "active": "ACTIVE",
-    "trialing": "ACTIVE",
-    "past_due": "PAST_DUE",
-    "unpaid": "PAST_DUE",
-    "incomplete": "PAST_DUE",
-    "canceled": "CANCELLED",
-    "incomplete_expired": "CANCELLED",
-}
-
 
 def _normalize_stripe_payload(obj: Any) -> Any:
-    if hasattr(obj, "to_dict_recursive"):
-        return obj.to_dict_recursive()
     if hasattr(obj, "to_dict"):
         return obj.to_dict()
+    if hasattr(obj, "to_dict_recursive"):
+        return obj.to_dict_recursive()
     return obj
 
 
@@ -176,14 +173,8 @@ async def _handle_checkout_completed(
     event_type: str,
     data_obj: Any,
 ) -> WebhookAckResponse:
-    metadata = _normalize_stripe_payload(_get_field(data_obj, "metadata", {}) or {})
-    raw_tenant_id = metadata.get("tenant_id") if isinstance(metadata, Mapping) else None
-    if not raw_tenant_id:
-        raw_tenant_id = _get_field(data_obj, "client_reference_id")
-
-    try:
-        tenant_uuid = UUID(str(raw_tenant_id).strip())
-    except (ValueError, TypeError, AttributeError):
+    tenant_uuid = extract_checkout_session_tenant_id(data_obj)
+    if tenant_uuid is None:
         return _ack(event_id=event_id, event_type=event_type, action_taken="ignored")
 
     tenant_res = await db.execute(select(Tenant).where(Tenant.id == tenant_uuid))
@@ -191,14 +182,14 @@ async def _handle_checkout_completed(
     if tenant is None:
         return _ack(event_id=event_id, event_type=event_type, action_taken="ignored")
 
-    customer_id = _extract_id_or_str(_get_field(data_obj, "customer"))
-    subscription_id = _extract_id_or_str(_get_field(data_obj, "subscription"))
-    if customer_id:
-        tenant.billing_customer_id = customer_id
-    if subscription_id:
-        tenant.billing_subscription_id = subscription_id
-    tenant.billing_status = "ACTIVE"
-    await db.commit()
+    fulfilled = await activate_platform_billing_from_session(
+        db,
+        tenant,
+        data_obj,
+        require_complete_and_paid=False,
+    )
+    if not fulfilled:
+        return _ack(event_id=event_id, event_type=event_type, action_taken="ignored")
 
     logger.info(
         "platform_billing_activated",
@@ -224,7 +215,7 @@ async def _handle_platform_subscription_updated(
     sub_id = str(_get_field(data_obj, "id", "") or "").strip()
     customer_id = _extract_id_or_str(_get_field(data_obj, "customer"))
     raw_status = str(_get_field(data_obj, "status", "") or "").strip().lower()
-    mapped_status = _STRIPE_BILLING_STATUS_MAP.get(raw_status)
+    mapped_status = STRIPE_BILLING_STATUS_MAP.get(raw_status)
     if not mapped_status:
         return _ack(event_id=event_id, event_type=event_type, action_taken="ignored")
 
@@ -235,21 +226,38 @@ async def _handle_platform_subscription_updated(
         )
         tenant = sub_res.scalar_one_or_none()
 
+    if tenant is None:
+        sub_meta = _as_dict(_get_field(data_obj, "metadata", {}) or {})
+        raw_meta_tenant_id = sub_meta.get("tenant_id")
+        if raw_meta_tenant_id:
+            try:
+                meta_uuid = UUID(str(raw_meta_tenant_id).strip())
+                meta_res = await db.execute(select(Tenant).where(Tenant.id == meta_uuid))
+                tenant = meta_res.scalar_one_or_none()
+            except (ValueError, TypeError, AttributeError):
+                tenant = None
+
     if tenant is None and customer_id:
         cust_res = await db.execute(
             select(Tenant).where(Tenant.billing_customer_id == customer_id)
         )
         for candidate in cust_res.scalars().all():
-            if not candidate.billing_subscription_id:
+            if not candidate.billing_subscription_id or candidate.billing_status in (
+                "INACTIVE",
+                "CANCELLED",
+            ):
                 tenant = candidate
                 break
 
     if tenant is None:
         return _ack(event_id=event_id, event_type=event_type, action_taken="ignored")
 
+    if customer_id and not tenant.billing_customer_id:
+        tenant.billing_customer_id = customer_id
     if sub_id:
         tenant.billing_subscription_id = sub_id
     tenant.billing_status = mapped_status
+    tenant.updated_at = datetime.now(tz=timezone.utc)
     await db.commit()
 
     logger.info(
@@ -316,7 +324,10 @@ async def stripe_webhook(
             data_obj=data_obj,
         )
 
-    if event_type == "checkout.session.completed":
+    if event_type in (
+        "checkout.session.completed",
+        "checkout.session.async_payment_succeeded",
+    ):
         return await _handle_checkout_completed(
             db,
             event_id=event_id,

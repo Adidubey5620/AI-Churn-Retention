@@ -356,8 +356,11 @@ async def test_billing_checkout_creates_reuses_customer_and_handles_guards(
             assert mock_checkout.call_args.kwargs["metadata"] == {
                 "tenant_id": str(tenant.id)
             }
+            assert mock_checkout.call_args.kwargs["subscription_data"] == {
+                "metadata": {"tenant_id": str(tenant.id)}
+            }
             assert mock_checkout.call_args.kwargs["success_url"] == (
-                "https://app.churnrescue.test/dashboard/billing?checkout=success"
+                "https://app.churnrescue.test/dashboard/billing?checkout=success&session_id={CHECKOUT_SESSION_ID}"
             )
             assert mock_checkout.call_args.kwargs["cancel_url"] == (
                 "https://app.churnrescue.test/dashboard/billing?checkout=cancelled"
@@ -780,3 +783,133 @@ async def test_portal_ledger_summary_ordering_limit_and_isolation():
                 headers={"Authorization": f"Bearer {token_a}"},
             )
             assert r_bad.status_code == 422
+
+
+# ---------------------------------------------------------------------------
+# 6. POST /api/portal/billing/sync (StripeObject, idempotency, 403, fallback)
+# ---------------------------------------------------------------------------
+@pytest.mark.asyncio
+async def test_billing_sync_with_session_id_is_idempotent_and_rejects_foreign_tenant():
+    tenant_a = _make_tenant(billing_status="INACTIVE")
+    tenant_b = _make_tenant(billing_status="INACTIVE")
+    founder_a = _make_founder(tenant_a, clerk_user_id="user_sync_a")
+    fake_db = _BillingAnalyticsFakeDb(tenants=[tenant_a, tenant_b], founders=[founder_a])
+    app.dependency_overrides[get_db] = lambda: fake_db
+    token_a = _sign_rs256(sub="user_sync_a")
+
+    completed_stripe_session = stripe.StripeObject.construct_from(
+        {
+            "id": "cs_test_sync_ok_1",
+            "mode": "subscription",
+            "status": "complete",
+            "payment_status": "paid",
+            "customer": "cus_plat_sync_a",
+            "client_reference_id": str(tenant_a.id),
+            "metadata": {"tenant_id": str(tenant_a.id)},
+            "subscription": {
+                "id": "sub_plat_sync_a",
+                "status": "active",
+            },
+        },
+        None,
+    )
+    foreign_stripe_session = stripe.StripeObject.construct_from(
+        {
+            "id": "cs_test_sync_foreign",
+            "mode": "subscription",
+            "status": "complete",
+            "payment_status": "paid",
+            "customer": "cus_plat_sync_b",
+            "client_reference_id": str(tenant_b.id),
+            "metadata": {"tenant_id": str(tenant_b.id)},
+            "subscription": "sub_plat_sync_b",
+        },
+        None,
+    )
+
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=app), base_url="http://test"
+    ) as client:
+        with patch(
+            "app.services.billing.stripe.checkout.Session.retrieve_async",
+            AsyncMock(return_value=completed_stripe_session),
+        ) as mock_retrieve:
+            r_first = await client.post(
+                "/api/portal/billing/sync",
+                json={"session_id": "cs_test_sync_ok_1"},
+                headers={"Authorization": f"Bearer {token_a}"},
+            )
+            assert r_first.status_code == 200
+            assert r_first.json() == {
+                "synced": True,
+                "billing_status": "ACTIVE",
+                "billing_customer_id": "cus_plat_sync_a",
+                "billing_subscription_id": "sub_plat_sync_a",
+                "detail": "Platform billing is active.",
+            }
+            assert "stripe_account" not in mock_retrieve.call_args.kwargs
+            assert fake_db.commits == 1
+
+            # Calling sync a second time is cleanly idempotent (0 extra commits)
+            r_second = await client.post(
+                "/api/portal/billing/sync",
+                json={"session_id": "cs_test_sync_ok_1"},
+                headers={"Authorization": f"Bearer {token_a}"},
+            )
+            assert r_second.status_code == 200
+            assert r_second.json()["synced"] is True
+            assert r_second.json()["billing_status"] == "ACTIVE"
+            assert fake_db.commits == 1
+
+        # Foreign tenant session_id -> 403 Forbidden
+        with patch(
+            "app.services.billing.stripe.checkout.Session.retrieve_async",
+            AsyncMock(return_value=foreign_stripe_session),
+        ):
+            r_403 = await client.post(
+                "/api/portal/billing/sync",
+                json={"session_id": "cs_test_sync_foreign"},
+                headers={"Authorization": f"Bearer {token_a}"},
+            )
+            assert r_403.status_code == 403
+
+
+@pytest.mark.asyncio
+async def test_billing_sync_without_session_id_recovers_active_subscription():
+    tenant = _make_tenant(
+        billing_customer_id="cus_plat_recover_1",
+        billing_subscription_id=None,
+        billing_status="INACTIVE",
+    )
+    founder = _make_founder(tenant, clerk_user_id="user_sync_fallback")
+    fake_db = _BillingAnalyticsFakeDb(tenants=[tenant], founders=[founder])
+    app.dependency_overrides[get_db] = lambda: fake_db
+    token = _sign_rs256(sub="user_sync_fallback")
+
+    active_sub = stripe.StripeObject.construct_from(
+        {
+            "id": "sub_plat_recover_1",
+            "status": "active",
+            "metadata": {"tenant_id": str(tenant.id)},
+        },
+        None,
+    )
+
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=app), base_url="http://test"
+    ) as client:
+        with patch(
+            "app.services.billing.stripe.Subscription.list_async",
+            AsyncMock(return_value=SimpleNamespace(data=[active_sub])),
+        ) as mock_sub_list:
+            r_sync = await client.post(
+                "/api/portal/billing/sync",
+                json={},
+                headers={"Authorization": f"Bearer {token}"},
+            )
+            assert r_sync.status_code == 200
+            assert r_sync.json()["synced"] is True
+            assert r_sync.json()["billing_status"] == "ACTIVE"
+            assert r_sync.json()["billing_subscription_id"] == "sub_plat_recover_1"
+            assert tenant.billing_status == "ACTIVE"
+            assert "stripe_account" not in mock_sub_list.call_args.kwargs
